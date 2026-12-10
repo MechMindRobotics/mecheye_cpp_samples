@@ -39,6 +39,7 @@ int main()
 
         char confirm;
         std::cin >> confirm;
+        ignoreInputLine();
         if (confirm == 'y' || confirm == 'Y') {
             break;
         }
@@ -73,7 +74,7 @@ int main()
      **************************************************************************/
     std::vector<ProfilerImage> profilerImages;
     // Start to capture images for calibration.
-    if (!captureImages(profiler, profilerImages) || profilerImages.size() < 2) {
+    if (!captureImages(profiler, profilerImages, true) || profilerImages.size() < 2) {
         std::cerr << "Failed to capture sufficient images for calibration.\n";
         return -1;
     }
@@ -102,6 +103,7 @@ int main()
         std::cout << "\nContinue with the process? (y to continue, any other key to reinput): ";
         char choice;
         std::cin >> choice;
+        ignoreInputLine();
         continuePoseProcess = (choice == 'y' || choice == 'Y');
     }
     // Set the calib mode.
@@ -156,8 +158,12 @@ int main()
      **************************************************************************/
     Calibration::CorrectedResult correctedResult;
 
-    errorStatus = calibInstance.correctProfilerMoveDir(calibResult.moveDirVec, profilerImages[0],
-                                                       correctedResult);
+    ImageInfo imageInfo;
+    imageInfo.profilerImage = profilerImages[0];
+    imageInfo.roiSize = profilerDeviceInfo.roiSize;
+    imageInfo.roiCenter = profilerDeviceInfo.roiCenter;
+    errorStatus =
+        calibInstance.correctProfilerMoveDir(calibResult.moveDirVec, imageInfo, correctedResult);
 
     if (!errorStatus.isOK()) {
         printError(errorStatus);
@@ -165,8 +171,8 @@ int main()
     }
 
     std::cout << "\nDirection correction completed." << std::endl;
-    std::cout << "Pixel offset to camera origin: [" << correctedResult.pixelBiasToCamCoord.x << ", "
-              << correctedResult.pixelBiasToCamCoord.y << "] (pixels)\n";
+    std::cout << "Offset to camera origin: [" << correctedResult.biasMm.x << ", "
+              << correctedResult.biasMm.y << "] (mm)\n";
 
     /**************************************************************************
      * Step 7. Remove pixel offset (align back to camera coordinate system)
@@ -177,8 +183,8 @@ int main()
      **************************************************************************/
     cv::Mat alignedDepth;
     cv::Mat translationMat =
-        (cv::Mat_<double>(2, 3) << 1, 0, -correctedResult.pixelBiasToCamCoord.x, 0, 1,
-         -correctedResult.pixelBiasToCamCoord.y);
+        (cv::Mat_<double>(2, 3) << 1, 0, -correctedResult.biasMm.x / correctedResult.resolutionMm.x,
+         0, 1, -correctedResult.biasMm.y / correctedResult.resolutionMm.y);
 
     cv::warpAffine(correctedResult.depth, alignedDepth, translationMat,
                    correctedResult.depth.size(), cv::INTER_NEAREST, cv::BORDER_CONSTANT,

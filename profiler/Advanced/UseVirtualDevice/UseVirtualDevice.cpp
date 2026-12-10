@@ -44,23 +44,24 @@ intensity image and depth map, and save the images.
 #include "profiler/api_util.h"
 #include "profiler/parameters/ScanParameters.h"
 
+using namespace mmind::eye;
+
 namespace {
 std::mutex kMutex;
 
 // Define the callback function for retrieving the profile data
-void callbackFunc(const mmind::eye::ProfileBatch& batch, void* pUser)
+void callbackFunc(const ProfileBatch& batch, void* pUser)
 {
     std::unique_lock<std::mutex> lock(kMutex);
     if (!batch.getErrorStatus().isOK()) {
         std::cout << "Error occurred during data acquisition." << std::endl;
         showError(batch.getErrorStatus());
     }
-    auto* outPutBatch = static_cast<mmind::eye::ProfileBatch*>(pUser);
+    auto* outPutBatch = static_cast<ProfileBatch*>(pUser);
     outPutBatch->append(batch);
 }
 
-void saveMap(const mmind::eye::ProfileBatch& batch, int lineCount, int width,
-             const std::string& path)
+void saveMap(const ProfileBatch& batch, int lineCount, int width, const std::string& path)
 {
     if (batch.isEmpty()) {
         std::cout
@@ -71,8 +72,7 @@ void saveMap(const mmind::eye::ProfileBatch& batch, int lineCount, int width,
     cv::imwrite(path, cv::Mat(lineCount, width, CV_32FC1, batch.getDepthMap().data()));
 }
 
-void saveIntensity(const mmind::eye::ProfileBatch& batch, int lineCount, int width,
-                   const std::string& path)
+void saveIntensity(const ProfileBatch& batch, int lineCount, int width, const std::string& path)
 {
     if (batch.isEmpty()) {
         std::cout << "The intensity image cannot be saved because the batch does not contain any "
@@ -84,73 +84,154 @@ void saveIntensity(const mmind::eye::ProfileBatch& batch, int lineCount, int wid
 }
 } // namespace
 
-bool acquireProfileDataWithoutCallback(mmind::eye::VirtualProfiler& profiler)
+bool acquireProfileDataWithoutCallback(VirtualProfiler& profiler)
 {
-    mmind::eye::VirtualUserSet currentUserSet = profiler.currentUserSet();
+    e_ProfilerType profilerType{};
+    auto status = profiler.getVirtualProfilerType(profilerType);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    VirtualUserSet currentUserSet = profiler.currentUserSet();
+
     int dataPoints = 0;
+    std::string dataPointsParameterName{};
+    switch (profilerType) {
+    case e_ProfilerType::SPLIT_TYPE_PROFILER:
+        dataPointsParameterName = scan_settings::DataPointsPerProfile::name;
+        break;
+    case e_ProfilerType::AIO_PROFILER:
+        dataPointsParameterName = "Width";
+        break;
+    }
     // Get the number of data points in each profile
-    mmind::eye::showError(currentUserSet.getIntValue(
-        mmind::eye::scan_settings::DataPointsPerProfile::name, dataPoints));
+    status = currentUserSet.getIntValue(dataPointsParameterName, dataPoints);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
     int captureLineCount = 0;
+    std::string lineCountParameterName{};
+    switch (profilerType) {
+    case e_ProfilerType::SPLIT_TYPE_PROFILER:
+        lineCountParameterName = scan_settings::ScanLineCount::name;
+        break;
+    case e_ProfilerType::AIO_PROFILER:
+        lineCountParameterName = "Height";
+        break;
+    }
     // Get the value of the "Scan Line Count" parameter
-    currentUserSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    status = currentUserSet.getIntValue(lineCountParameterName, captureLineCount);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
 
     // Define a ProfileBatch object to store the profile data
-    mmind::eye::ProfileBatch profileBatch(dataPoints);
+    ProfileBatch profileBatch(dataPoints);
 
     // Acquire data without using callback
-    auto status = profiler.startAcquisition();
+    if (profilerType == e_ProfilerType::AIO_PROFILER) {
+        status = currentUserSet.setEnumValue("WorkMode", "ScanMode");
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+    }
+    status = profiler.startAcquisition();
     if (!status.isOK()) {
-        mmind::eye::showError(status);
+        showError(status);
         return false;
     }
 
     while (profileBatch.height() < captureLineCount) {
         // Retrieve the profile data
-        mmind::eye::ProfileBatch batch(dataPoints);
+        ProfileBatch batch(dataPoints);
         status = profiler.retrieveBatchData(batch);
         if (status.isOK()) {
             if (!profileBatch.append(batch))
                 break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         } else {
-            mmind::eye::showError(status);
+            showError(status);
             break;
         }
     }
 
-    mmind::eye::showError(profiler.stopAcquisition());
+    showError(profiler.stopAcquisition());
     std::cout << "Save the depth map and intensity image." << std::endl;
     saveMap(profileBatch, profileBatch.height(), profileBatch.width(), "DepthMap.tiff");
     saveIntensity(profileBatch, profileBatch.height(), profileBatch.width(), "IntensityImage.png");
     return true;
 }
 
-bool acquireProfileDataWithCallback(mmind::eye::VirtualProfiler& profiler)
+bool acquireProfileDataWithCallback(VirtualProfiler& profiler)
 {
-    mmind::eye::VirtualUserSet currentUserSet = profiler.currentUserSet();
+    e_ProfilerType profilerType{};
+    auto status = profiler.getVirtualProfilerType(profilerType);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    VirtualUserSet currentUserSet = profiler.currentUserSet();
     int dataPoints = 0;
+    std::string dataPointsParameterName{};
+    switch (profilerType) {
+    case e_ProfilerType::SPLIT_TYPE_PROFILER:
+        dataPointsParameterName = scan_settings::DataPointsPerProfile::name;
+        break;
+    case e_ProfilerType::AIO_PROFILER:
+        dataPointsParameterName = "Width";
+        break;
+    }
     // Get the number of data points in each profile
-    mmind::eye::showError(currentUserSet.getIntValue(
-        mmind::eye::scan_settings::DataPointsPerProfile::name, dataPoints));
+    status = currentUserSet.getIntValue(dataPointsParameterName, dataPoints);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
     int captureLineCount = 0;
+    std::string lineCountParameterName{};
+    switch (profilerType) {
+    case e_ProfilerType::SPLIT_TYPE_PROFILER:
+        lineCountParameterName = scan_settings::ScanLineCount::name;
+        break;
+    case e_ProfilerType::AIO_PROFILER:
+        lineCountParameterName = "Height";
+        break;
+    }
     // Get the value of the "Scan Line Count" parameter
-    currentUserSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    status = currentUserSet.getIntValue(lineCountParameterName, captureLineCount);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
 
     // Define a ProfileBatch object to store the profile data
-    mmind::eye::ProfileBatch profileBatch(dataPoints);
+    ProfileBatch profileBatch(dataPoints);
+
+    if (profilerType == e_ProfilerType::AIO_PROFILER) {
+        status = currentUserSet.setEnumValue("WorkMode", "ScanMode");
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+    }
 
     // Acquire data with the callback function
-    auto status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
+    status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
     if (!status.isOK()) {
-        mmind::eye::showError(status);
+        showError(status);
         return false;
     }
 
     // Call startAcquisition() to enter the virtual device into the acquisition ready status
     status = profiler.startAcquisition();
     if (!status.isOK()) {
-        mmind::eye::showError(status);
+        showError(status);
         return false;
     }
 
@@ -163,7 +244,7 @@ bool acquireProfileDataWithCallback(mmind::eye::VirtualProfiler& profiler)
             break;
     }
 
-    mmind::eye::showError(profiler.stopAcquisition());
+    showError(profiler.stopAcquisition());
     std::cout << "Save the depth map and intensity image." << std::endl;
     saveMap(profileBatch, profileBatch.height(), profileBatch.width(),
             "DepthMapUsingCallback.tiff");
@@ -172,17 +253,33 @@ bool acquireProfileDataWithCallback(mmind::eye::VirtualProfiler& profiler)
     return true;
 }
 
+// 虚拟相机测试
 int main()
 {
     try {
         // Please ensure that the file name is encoded in UTF-8 format.
-        mmind::eye::VirtualProfiler profiler("test.mraw");
-        if (!acquireProfileDataWithoutCallback(profiler))
+        VirtualProfiler profiler("test.mraw");
+
+        e_ProfilerType profilerType{};
+        auto status = profiler.getVirtualProfilerType(profilerType);
+        if (!status.isOK()) {
+            showError(status);
             return -1;
-        // if (!acquireProfileDataWithCallback(profiler))
-        //     return -1;
-    } catch (mmind::eye::ErrorStatus error) {
-        mmind::eye::showError(error);
+        }
+
+        if (profilerType == e_ProfilerType::SPLIT_TYPE_PROFILER) {
+            // Split-type profiler: acquire profile data without using callback (retrieve)
+            if (!acquireProfileDataWithoutCallback(profiler))
+                return -1;
+            // if (!acquireProfileDataWithCallback(profiler))
+            //     return -1;
+        } else {
+            // AIO profiler: acquire the profile data using the callback function
+            if (!acquireProfileDataWithCallback(profiler))
+                return -1;
+        }
+    } catch (ErrorStatus error) {
+        showError(error);
         return -1;
     }
 }

@@ -72,10 +72,6 @@ bool acquireProfileDataUsingCallback(mmind::eye::Profiler& profiler,
 {
     profileBatch.clear();
 
-    // Set a large value for CallbackRetrievalTimeout
-    showError(profiler.currentUserSet().setIntValue(
-        mmind::eye::scan_settings::CallbackRetrievalTimeout::name, 60000));
-
     // Register the callback function
     auto status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
     if (!status.isOK()) {
@@ -154,28 +150,38 @@ int main()
 
     mmind::eye::UserSet userSet = profiler.currentUserSet();
 
+    // Get profiler type and params
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
+
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        userSet.setEnumValue("WorkMode", "ScanMode");
+    }
+
     int dataWidth = 0;
     // Get the number of data points in each profile
-    showError(
-        userSet.getIntValue(mmind::eye::scan_settings::DataPointsPerProfile::name, dataWidth));
+    showError(userSet.getIntValue(params.dataPointsParameterName, dataWidth));
     int captureLineCount = 0;
     // Get the current value of the "Scan Line Count" parameter
-    userSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    showError(userSet.getIntValue(params.lineCountParameterName, captureLineCount));
 
     // Define a ProfileBatch object to store the profile data
     mmind::eye::ProfileBatch profileBatch(dataWidth);
 
     int dataAcquisitionTriggerSource{};
-    showError(userSet.getEnumValue(mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-                                   dataAcquisitionTriggerSource));
+    showError(
+        userSet.getEnumValue(params.triggerSourceParameterName, dataAcquisitionTriggerSource));
 
     // Enable the blind spot filtering function
-    showError(userSet.setBoolValue(mmind::eye::filters::EnableBlindSpotFiltering::name, true));
+    showError(userSet.setBoolValue(params.enableBlindSpotFilteringParameterName, true));
 
-    bool isSoftwareTrigger =
-        dataAcquisitionTriggerSource ==
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software);
+    // Set a large value for CallbackRetrievalTimeout
+    if (!params.callbackRetrievalTimeoutParameterName.empty())
+        showError(
+            userSet.setIntValue(params.callbackRetrievalTimeoutParameterName, 60000));
+
+    bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
 
     // Acquire the profile data using the callback function
     if (!acquireProfileDataUsingCallback(profiler, profileBatch, isSoftwareTrigger))

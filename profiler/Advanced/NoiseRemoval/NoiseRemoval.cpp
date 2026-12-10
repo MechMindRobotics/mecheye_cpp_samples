@@ -71,10 +71,6 @@ bool acquireProfileDataUsingCallback(mmind::eye::Profiler& profiler,
 {
     profileBatch.clear();
 
-    // Set a large value for CallbackRetrievalTimeout
-    showError(profiler.currentUserSet().setIntValue(
-        mmind::eye::scan_settings::CallbackRetrievalTimeout::name, 60000));
-
     // Register the callback function
     auto status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
     if (!status.isOK()) {
@@ -150,35 +146,44 @@ int main()
         profiler.disconnect();
         return -1;
     }
-
     mmind::eye::UserSet userSet = profiler.currentUserSet();
+    // Get profiler type and params
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
+
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        userSet.setEnumValue("WorkMode", "ScanMode");
+    }
+
 
     int dataWidth = 0;
     // Get the number of data points in each profile
-    showError(
-        userSet.getIntValue(mmind::eye::scan_settings::DataPointsPerProfile::name, dataWidth));
+    showError(userSet.getIntValue(params.dataPointsParameterName, dataWidth), {},
+              params.dataPointsParameterName);
     int captureLineCount = 0;
     // Get the current value of the "Scan Line Count" parameter
-    userSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    userSet.getIntValue(params.lineCountParameterName, captureLineCount);
 
     // Define a ProfileBatch object to store the profile data
     mmind::eye::ProfileBatch profileBatch(dataWidth);
 
     int dataAcquisitionTriggerSource{};
-    showError(userSet.getEnumValue(mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-                                   dataAcquisitionTriggerSource));
+    showError(userSet.getEnumValue(params.triggerSourceParameterName, dataAcquisitionTriggerSource),
+              {}, params.triggerSourceParameterName);
+    bool isSoftwareTrigger = (dataAcquisitionTriggerSource == 0);
 
     // Enable the noise removal function
-    showError(userSet.setBoolValue(mmind::eye::filters::EnableNoiseRemoval::name, true));
+    showError(userSet.setBoolValue(params.enableNoiseRemovalParameterName, true));
 
-    showError(userSet.setEnumValue(
-        mmind::eye::filters::NoiseRemovalIntensity::name,
-        static_cast<int>(mmind::eye::filters::NoiseRemovalIntensity::Value::Medium)));
+    // Set the noise removal intensity
+    showError(userSet.setEnumValue(params.noiseRemovalIntensityParameterName,
+                                   params.noiseRemovalIntensityDefaultValue));
 
-    bool isSoftwareTrigger =
-        dataAcquisitionTriggerSource ==
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software);
+    // Set a large value for CallbackRetrievalTimeout
+    if (!params.callbackRetrievalTimeoutParameterName.empty())
+        showError(
+            userSet.setIntValue(params.callbackRetrievalTimeoutParameterName, 60000));
 
     // Acquire the profile data using the callback function
     if (!acquireProfileDataUsingCallback(profiler, profileBatch, isSoftwareTrigger))

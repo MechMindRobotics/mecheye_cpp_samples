@@ -1,4 +1,4 @@
-﻿/*******************************************************************************
+/*******************************************************************************
  *BSD 3-Clause License
  *
  *Copyright (c) 2016-2025, Mech-Mind Robotics Technologies Co., Ltd.
@@ -54,8 +54,7 @@ void setTimedExposure(mmind::eye::UserSet& userSet, int exposureTime)
 {
     // Set the "Exposure Mode" parameter to "Timed"
     showError(userSet.setEnumValue(
-        mmind::eye::brightness_settings::ExposureMode::name,
-        static_cast<int>(mmind::eye::brightness_settings::ExposureMode::Value::Timed)));
+        mmind::eye::brightness_settings::ExposureMode::name, "Timed"));
 
     // Set the "Exposure Time" parameter to {exposureTime} μs
     showError(
@@ -95,34 +94,18 @@ void setHDRExposure(mmind::eye::UserSet& userSet, int exposureTime, double propo
                                     secondThreshold));
 }
 
-void setEncoderTrigger(
-    mmind::eye::UserSet& userSet,
-    mmind::eye::trigger_settings::EncoderTriggerDirection::Value triggerDirection,
-    mmind::eye::trigger_settings::EncoderTriggerSignalCountingMode::Value triggerSignalCountingMode,
-    int triggerInterval, double encoderResolution)
+void setParameters(mmind::eye::UserSet& userSet, const mmind::eye::ProfilerParams& params,
+                   mmind::eye::e_ProfilerType profilerType)
 {
-    // Set the "Line Scan Trigger Source" parameter to "Encoder"
-    showError(userSet.setEnumValue(
-        mmind::eye::trigger_settings::LineScanTriggerSource::name,
-        static_cast<int>(mmind::eye::trigger_settings::LineScanTriggerSource::Value::Encoder)));
-    // Set the (encoder) "Trigger Direction" parameter to "Both"
-    showError(userSet.setEnumValue(mmind::eye::trigger_settings::EncoderTriggerDirection::name,
-                                   static_cast<int>(triggerDirection)));
-    // Set the (encoder) "Trigger Signal Counting Mode" parameter to "1×"
-    showError(
-        userSet.setEnumValue(mmind::eye::trigger_settings::EncoderTriggerSignalCountingMode::name,
-                             static_cast<int>(triggerSignalCountingMode)));
-    // Set the (encoder) "Trigger Interval" parameter to 10
-    showError(userSet.setIntValue(mmind::eye::trigger_settings::EncoderTriggerInterval::name,
-                                  triggerInterval));
-    // Set the "Encoder Resolution" parameter (unit: μm). This is the travel distance
-    // corresponding to one quadrature signal.
-    showError(userSet.setFloatValue(mmind::eye::trigger_settings::EncoderResolution::name,
-                                    encoderResolution));
-}
-
-void setParameters(mmind::eye::UserSet& userSet)
-{
+    mmind::eye::setAioWorkMode(userSet, profilerType, "PreviewMode");
+    // Preserve multi-lane ROIs; SingleLane parameters are inactive in MultiLane mode.
+    bool configureSingleLane = true;
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        int laneMode{};
+        const auto status = userSet.getEnumValue("LaneMode", laneMode);
+        showError(status, {}, "LaneMode");
+        configureSingleLane = status.isOK() && laneMode == 0;
+    }
     // Set the "Exposure Mode" parameter to "Timed"
     // Set the "Exposure Time" parameter to 100 μs
     setTimedExposure(userSet, 100);
@@ -142,7 +125,14 @@ void setParameters(mmind::eye::UserSet& userSet)
     // // first exposure phase is completed.
     // // Set the second threshold to 60. This limits the maximum grayscale value to 60 after the
     // // second exposure phase is completed.
-    // setHDRExposure(userSet, 100, 40, 80, 10, 60);
+    // if (profilerType == mmind::eye::SPLIT_TYPE_PROFILER) {
+    //     setHDRExposure(userSet, 100, 40, 80, 10, 60);
+    // } else {
+    //     // AIO HDR uses its own preset controls, not split-type HDR proportions.
+    //     showError(userSet.setEnumValue("ExposureMode", "HDR"));
+    //     showError(userSet.setIntValue("ExposureTime", 100));
+    //     showError(userSet.setEnumValue("MultiSlopeMode", "Preset1"));
+    // }
 
     // // Enable outlier removal and adjust the outlier removal intensity.
     // // Set the "EnableOutlierRemoval" parameter to true
@@ -154,69 +144,83 @@ void setParameters(mmind::eye::UserSet& userSet)
     //    static_cast<int>(
     //        mmind::eye::profile_processing::OutlierRemovalIntensity::Value::VeryLow)));
 
-    // Set the "Data Acquisition Trigger Source" parameter to "External"
-    showError(userSet.setEnumValue(
-        mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::External)));
+    // Lambda helpers for cleaner parameter setting
+    auto trySetInt = [&](const std::string& name, int v) {
+        auto st = userSet.setIntValue(name, v);
+        showError(st, {}, name);
+    };
+    auto trySetFloat = [&](const std::string& name, double v) {
+        auto st = userSet.setFloatValue(name, v);
+        showError(st, {}, name);
+    };
+    auto trySetEnum = [&](const std::string& name, int v) {
+        auto st = userSet.setEnumValue(name, v);
+        showError(st, {}, name);
+    };
+    auto trySetEnumStr = [&](const std::string& name, const std::string& v) {
+        auto st = userSet.setEnumValue(name, v);
+        showError(st, {}, name);
+    };
+    if (profilerType == mmind::eye::e_ProfilerType::SPLIT_TYPE_PROFILER) {
+        trySetEnumStr(mmind::eye::brightness_settings::AnalogGain::name, "Gain_2");
+        trySetEnumStr(mmind::eye::spotSelectionParameterName(profilerType), "Strongest");
+        // Enable mean filtering before configuring its dependent window.
+        trySetEnumStr(params.filterParameterName, "Mean");
+        trySetEnumStr(mmind::eye::profile_processing::MeanFilterWindowSize::name, "WindowSize_2");
+        trySetInt(mmind::eye::profile_processing::GapFilling::name, 16);
+    } else {
+        trySetEnum(mmind::eye::brightness_settings::AnalogGain::name, 2);
+        if (configureSingleLane)
+            trySetEnumStr(mmind::eye::spotSelectionParameterName(profilerType), "Brightest");
+    }
+
+    // Set the "Laser Power" parameter to 100
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        std::string exposureMode;
+        const auto status = userSet.getEnumValue("ExposureMode", exposureMode);
+        showError(status, {}, "ExposureMode");
+        // HDR already forces manual laser power; this node is only available in Timed.
+        if (status.isOK() && exposureMode == "Timed")
+            trySetEnumStr("LaserPowerAutoAdjust", "Manual");
+    }
+    trySetInt(mmind::eye::brightness_settings::LaserPower::name, 100);
+
+    // Set the "Digital Gain" parameter to 0
+    trySetInt(mmind::eye::brightness_settings::DigitalGain::name, 1);
+    if (profilerType == mmind::eye::AIO_PROFILER && configureSingleLane)
+        trySetEnumStr("SingleLaneDetectionSensitivity", "Custom");
+    if (configureSingleLane)
+        trySetInt(mmind::eye::minLaserLineWidthParameterName(profilerType), 2);
+    if (configureSingleLane)
+        trySetInt(mmind::eye::maxLaserLineWidthParameterName(profilerType), 20);
+
+    // This parameter is only effective for firmware 2.2.1 and below. For firmware 2.3.0 and above,
+    // adjustment of this parameter does not take effect.
+    // Set the "Minimum Spot Intensity" parameter to 51
+    if (configureSingleLane)
+        trySetInt(params.minSpotIntensityParameterName, 51);
+
+    /* Set the "Filter" parameter to "Mean". The "Mean Filter Window Size" parameter needs to be set
+     * as well. This parameter controls the window size of mean filter. If the "Filter" parameter is
+     * set to "Median", the "Median Filter Window Size" parameter needs to be set. This parameter
+     * controls the window size of median filter.*/
+
+    mmind::eye::setAioWorkMode(userSet, profilerType, "ScanMode");
+    // Set brightness and profile extraction parameters.
+    trySetEnumStr(params.triggerSourceParameterName,
+                  profilerType == mmind::eye::SPLIT_TYPE_PROFILER ? "External" : "Trigger_In");
 
     // Set the "Line Scan Trigger Source" parameter to "Encoder"
     // Set the (encoder) "Trigger Direction" parameter to "Both"
     // Set the (encoder) "Trigger Signal Counting Mode" parameter to "1×"
     // Set the (encoder) "Trigger Interval" parameter to 10
-    // Set the "Encoder Resolution" parameter to 5 μm
-    setEncoderTrigger(
-        userSet, mmind::eye::trigger_settings::EncoderTriggerDirection::Value::Both,
-        mmind::eye::trigger_settings::EncoderTriggerSignalCountingMode::Value::Multiple_1, 10, 5);
-
+    trySetEnumStr(params.lineScanTriggerSourceParameterName, "Encoder");
+    trySetEnumStr(params.encoderTriggerDirectionParameterName,
+                  profilerType == mmind::eye::SPLIT_TYPE_PROFILER ? "Both" : "Motion");
+    trySetEnumStr(params.encoderModeParameterName, "Multiple_1");
+    trySetInt(params.encoderTriggerIntervalParameterName, 10);
     // Set the "Scan Line Count" parameter (the number of lines to be scanned) to 1600
-    showError(userSet.setIntValue(mmind::eye::scan_settings::ScanLineCount::name, 1600));
-
-    // Set the "Laser Power" parameter to 100
-    showError(userSet.setIntValue(mmind::eye::brightness_settings::LaserPower::name, 100));
-    // Set the "Analog Gain" parameter to "Gain_2"
-    showError(userSet.setEnumValue(
-        mmind::eye::brightness_settings::AnalogGain::name,
-        static_cast<int>(mmind::eye::brightness_settings::AnalogGain::Value::Gain_2)));
-    // Set the "Digital Gain" parameter to 0
-    showError(userSet.setIntValue(mmind::eye::brightness_settings::DigitalGain::name, 0));
-
-    // Set the "Minimum Grayscale Value" parameter to 50
-    showError(userSet.setIntValue(mmind::eye::profile_extraction::MinGrayscaleValue::name, 50));
-    // Set the "Minimum Laser Line Width" parameter to 2
-    showError(userSet.setIntValue(mmind::eye::profile_extraction::MinLaserLineWidth::name, 2));
-    // Set the "Maximum Laser Line Width" parameter to 20
-    showError(userSet.setIntValue(mmind::eye::profile_extraction::MaxLaserLineWidth::name, 20));
-    // Set the "Spot Selection" parameter to "Strongest"
-    showError(userSet.setEnumValue(
-        mmind::eye::profile_extraction::SpotSelection::name,
-        static_cast<int>(mmind::eye::profile_extraction::SpotSelection::Value::Strongest)));
-
-    // This parameter is only effective for firmware 2.2.1 and below. For firmware 2.3.0 and above,
-    // adjustment of this parameter does not take effect.
-    // Set the "Minimum Spot Intensity" parameter to 51
-    showError(userSet.setIntValue(mmind::eye::profile_extraction::MinSpotIntensity::name, 51));
-    // This parameter is only effective for firmware 2.2.1 and below. For firmware 2.3.0 and above,
-    // adjustment of this parameter does not take effect.
-    // Set the "Maximum Spot Intensity" parameter to 205
-    showError(userSet.setIntValue(mmind::eye::profile_extraction::MaxSpotIntensity::name, 205));
-
-    /* Set the "Gap Filling" parameter to 16, which controls the size of the gaps that can be filled
-     * in the profile. When the number of consecutive data points in a gap in the profile is no
-     * greater than 16, this gap will be filled. */
-    showError(userSet.setIntValue(mmind::eye::profile_processing::GapFilling::name, 16));
-    /* Set the "Filter" parameter to "Mean". The "Mean Filter Window Size" parameter needs to be set
-     * as well. This parameter controls the window size of mean filter. If the "Filter" parameter is
-     * set to "Median", the "Median Filter Window Size" parameter needs to be set. This parameter
-     * controls the window size of median filter.*/
-    showError(userSet.setEnumValue(
-        mmind::eye::profile_processing::Filter::name,
-        static_cast<int>(mmind::eye::profile_processing::Filter::Value::Mean)));
-    // Set the "Mean Filter Window Size" parameter to 2
-    showError(userSet.setEnumValue(
-        mmind::eye::profile_processing::MeanFilterWindowSize::name,
-        static_cast<int>(
-            mmind::eye::profile_processing::MeanFilterWindowSize::Value::WindowSize_2)));
+    trySetInt(params.lineCountParameterName, 1600);
 }
 
 bool acquireProfileData(mmind::eye::Profiler& profiler, mmind::eye::ProfileBatch& totalBatch,
@@ -278,10 +282,6 @@ bool acquireProfileDataUsingCallback(mmind::eye::Profiler& profiler,
                                      mmind::eye::ProfileBatch& profileBatch, bool isSoftwareTrigger)
 {
     profileBatch.clear();
-
-    // Set a large value for CallbackRetrievalTimeout
-    showError(profiler.currentUserSet().setIntValue(
-        mmind::eye::scan_settings::CallbackRetrievalTimeout::name, 60000));
 
     // Register the callback function
     auto status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
@@ -361,35 +361,48 @@ int main()
 
     mmind::eye::UserSet userSet = profiler.currentUserSet();
 
+    // Get profiler type and params
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
+
     // Set the parameters
-    setParameters(userSet);
+    setParameters(userSet, params, profilerType);
 
     int dataWidth = 0;
     // Get the number of data points in each profile
-    showError(
-        userSet.getIntValue(mmind::eye::scan_settings::DataPointsPerProfile::name, dataWidth));
+    showError(userSet.getIntValue(params.dataPointsParameterName, dataWidth));
     int captureLineCount = 0;
     // Get the current value of the "Scan Line Count" parameter
-    userSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    userSet.getIntValue(params.lineCountParameterName, captureLineCount);
 
     // Define a ProfileBatch object to store the profile data
     mmind::eye::ProfileBatch profileBatch(dataWidth);
 
     int dataAcquisitionTriggerSource{};
-    showError(userSet.getEnumValue(mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-                                   dataAcquisitionTriggerSource));
-    bool isSoftwareTrigger =
-        dataAcquisitionTriggerSource ==
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software);
+    showError(
+        userSet.getEnumValue(params.triggerSourceParameterName, dataAcquisitionTriggerSource));
+    bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
 
-    // // Acquire profile data without using callback
-    // if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth,
-    // isSoftwareTrigger)) return -1;
+    // Set a large value for CallbackRetrievalTimeout
+    if (!params.callbackRetrievalTimeoutParameterName.empty())
+        showError(
+            userSet.setIntValue(params.callbackRetrievalTimeoutParameterName, 60000));
 
-    // Acquire the profile data using the callback function
-    if (!acquireProfileDataUsingCallback(profiler, profileBatch, isSoftwareTrigger))
-        return -1;
+    if (profilerType == mmind::eye::e_ProfilerType::SPLIT_TYPE_PROFILER) {
+        // Split-type profiler: acquire profile data without using callback
+        if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth,
+                                isSoftwareTrigger))
+            return -1;
+        // Acquire profile data without using callback
+        // if (!acquireProfileDataUsingCallback(profiler, profileBatch, isSoftwareTrigger))
+        // return -1;
+
+    } else {
+        // AIO profiler: acquire the profile data using the callback function
+        if (!acquireProfileDataUsingCallback(profiler, profileBatch, isSoftwareTrigger))
+            return -1;
+    }
 
     if (profileBatch.checkFlag(mmind::eye::ProfileBatch::BatchFlag::Incomplete))
         std::cout << "Part of the batch's data is lost, the number of valid profiles is: "

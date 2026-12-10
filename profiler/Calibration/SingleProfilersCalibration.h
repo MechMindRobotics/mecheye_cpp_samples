@@ -1,24 +1,30 @@
 #pragma once
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 #include <limits>
 #include <string>
 #include <thread>
 #include <chrono>
+#include <mutex>
 #include "profiler/calibration/ProfilerCalibrationInterfaces.h"
 #include "profiler/parameters/RawImageParameters.h"
 #include "profiler/api_util.h"
 
+inline std::mutex kMutex;
+
 // Enumeration for target transformation axis
 enum class TargetTransformAxis { X, Y, Unknown };
+
+inline void ignoreInputLine()
+{
+    std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
+}
 
 // Get keyboard input as a number
 template <typename T>
 T getInputNumber()
 {
-    if (std::cin.rdbuf()->in_avail() != 0) {
-        std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
-    }
     T input;
     std::string inputStr;
     while (true) {
@@ -33,6 +39,63 @@ T getInputNumber()
     }
     return input;
 }
+
+inline bool isProfilerImageValid(const mmind::eye::ProfilerImage& image)
+{
+    return !image.depth.empty() && !image.intensity.empty();
+}
+
+class ScopedMoveDirectionCorrectionDisable
+{
+public:
+    explicit ScopedMoveDirectionCorrectionDisable(mmind::eye::UserSet& userSet)
+        : _userSet(userSet)
+    {}
+
+    ~ScopedMoveDirectionCorrectionDisable()
+    {
+        if (_restoreRequired)
+            _userSet.setBoolValue("MoveDirectionCorrectionEnable", _originalValue);
+    }
+
+    bool disable()
+    {
+        auto status =
+            _userSet.getBoolValue("MoveDirectionCorrectionEnable", _originalValue);
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+
+        _restoreRequired = true;
+        status = _userSet.setBoolValue("MoveDirectionCorrectionEnable", false);
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+        return true;
+    }
+
+    bool restore()
+    {
+        if (!_restoreRequired)
+            return true;
+
+        const auto status =
+            _userSet.setBoolValue("MoveDirectionCorrectionEnable", _originalValue);
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+        _restoreRequired = false;
+        return true;
+    }
+
+private:
+    mmind::eye::UserSet& _userSet;
+    bool _originalValue{false};
+    bool _restoreRequired{false};
+};
 
 /* Discovers and connects  Mech-Eye 3D Laser Profilers for calibration.*/
 std::optional<mmind::eye::Profiler> findAndConnectProfilerForCalibration()
@@ -57,6 +120,7 @@ std::optional<mmind::eye::Profiler> findAndConnectProfilerForCalibration()
               << std::endl;
 
     std::cin >> str;
+    ignoreInputLine();
     if (std::regex_match(str.begin(), str.end(), std::regex{"[0-9]+"}) &&
         static_cast<unsigned>(atoi(str.c_str())) < profilerInfoList.size()) {
         index = static_cast<unsigned>(atoi(str.c_str()));
@@ -85,10 +149,22 @@ mmind::eye::DeviceInfo getDeviceInfo(mmind::eye::Profiler& profiler)
     }
     printProfilerInfo(profilerInfo);
 
+    // Get profiler type to use the correct parameter names
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
+
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        status = userSet.setEnumValue("WorkMode", "ScanMode");
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+    }
+
     // Get X-axis resolution
     double xResolution{};
-    status = userSet.getFloatValue(mmind::eye::point_cloud_resolutions::XAxisResolution::name,
-                                   xResolution);
+    status = userSet.getFloatValue(params.xResolutionParameterName, xResolution);
     if (!status.isOK()) {
         showError(status);
         return {};
@@ -98,8 +174,7 @@ mmind::eye::DeviceInfo getDeviceInfo(mmind::eye::Profiler& profiler)
     following equation :
     Y-axis resolution = encoder resolution * Trigger Interval / Trigger Signal Counting Mode * 4*/
     double yResolution{};
-    status =
-        userSet.getFloatValue(mmind::eye::point_cloud_resolutions::YResolution::name, yResolution);
+    status = userSet.getFloatValue(params.yResolutionParameterName, yResolution);
     if (!status.isOK()) {
         showError(status);
         return {};
@@ -107,10 +182,50 @@ mmind::eye::DeviceInfo getDeviceInfo(mmind::eye::Profiler& profiler)
 
     // Get ROI (Region of Interest) value
     mmind::eye::ProfileROI roiValue;
-    status = userSet.getProfileRoiValue(mmind::eye::roi::ROI::name, roiValue);
-    if (!status.isOK()) {
-        showError(status);
-        return {};
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        // AIO profilers expose ROI as individual double parameters instead of a composite ROI node
+        double widthInMM{}, heightInMM{}, offsetXInMM{};
+        status = userSet.getFloatValue("WidthInMM", widthInMM);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+        std::vector<std::string> availableParameterNames;
+        status = userSet.getAvailableParameterNames(availableParameterNames);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+        bool dynamicROIEnabled{};
+        if (std::find(availableParameterNames.begin(), availableParameterNames.end(),
+                      "DynamicROIControlEnable") != availableParameterNames.end()) {
+            status = userSet.getBoolValue("DynamicROIControlEnable", dynamicROIEnabled);
+            if (!status.isOK()) {
+                showError(status);
+                return {};
+            }
+        }
+        const char* heightParameterName =
+            dynamicROIEnabled ? "DynamicROIHeightInMM" : "HeightInMM";
+        status = userSet.getFloatValue(heightParameterName, heightInMM);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+        status = userSet.getFloatValue("OffsetXInMM", offsetXInMM);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+        roiValue.width = widthInMM;
+        roiValue.height = heightInMM;
+        roiValue.xAxisCenter = offsetXInMM + widthInMM / 2;
+    } else {
+        status = userSet.getProfileRoiValue(mmind::eye::roi::ROI::name, roiValue);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
     }
 
     // Prompt user for downsampling intervals and camera motion direction
@@ -237,7 +352,70 @@ TargetTransformAxis inputTargetTransformAxis()
     }
 }
 
-// Acquire profile data from a profiler
+// Define the callback function for retrieving the profile data (used by AIO profiler)
+void callbackFunc(const mmind::eye::ProfileBatch& batch, void* pUser)
+{
+    std::unique_lock<std::mutex> lock(kMutex);
+    if (!batch.getErrorStatus().isOK()) {
+        std::cout << "Error occurred during data acquisition." << std::endl;
+        showError(batch.getErrorStatus());
+    }
+    auto* outPutBatch = static_cast<mmind::eye::ProfileBatch*>(pUser);
+    outPutBatch->append(batch);
+}
+
+// Acquire profile data using callback (for AIO profiler)
+bool acquireProfileDataUsingCallback(mmind::eye::Profiler& profiler,
+                                     mmind::eye::ProfileBatch& profileBatch,
+                                     bool isSoftwareTrigger)
+{
+    profileBatch.clear();
+
+    auto status = profiler.currentUserSet().setEnumValue("WorkMode", "ScanMode");
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    // Register the callback function
+    status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    std::cout << "Start data acquisition." << std::endl;
+    status = profiler.startAcquisition();
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    if (isSoftwareTrigger) {
+        status = profiler.triggerSoftware();
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+    }
+
+    while (true) {
+        std::unique_lock<std::mutex> lock(kMutex);
+        if (profileBatch.isEmpty()) {
+            lock.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        } else
+            break;
+    }
+
+    std::cout << "Stop data acquisition." << std::endl;
+    status = profiler.stopAcquisition();
+    if (!status.isOK())
+        showError(status);
+    return status.isOK();
+}
+
+// Acquire profile data from a profiler (for split-type profiler)
 bool acquireProfileData(mmind::eye::Profiler& profiler, mmind::eye::ProfileBatch& totalBatch,
                         int captureLineCount, int dataWidth, bool isSoftwareTrigger)
 {
@@ -258,38 +436,12 @@ bool acquireProfileData(mmind::eye::Profiler& profiler, mmind::eye::ProfileBatch
 
     totalBatch.clear();
     totalBatch.reserve(captureLineCount);
-    const int kMaxEmptyRetrievalCount = 15; // About 3 s with 200 ms sleep
-    int emptyRetrievalCount = 0;
     while (totalBatch.height() < captureLineCount) {
         mmind::eye::ProfileBatch batch(dataWidth);
         status = profiler.retrieveBatchData(batch);
         if (status.isOK()) {
-            if (batch.isEmpty()) {
-                ++emptyRetrievalCount;
-                if (emptyRetrievalCount >= kMaxEmptyRetrievalCount) {
-                    std::cout << "No new data received for " << emptyRetrievalCount
-                              << " consecutive retrievals. Stop waiting for data." << std::endl;
-                    break;
-                }
-            } else {
-                emptyRetrievalCount = 0;
-                if (!totalBatch.append(batch))
-                    break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        } else if (!isSoftwareTrigger &&
-                   status.errorCode ==
-                       mmind::eye::ErrorStatus::MMIND_STATUS_TIMEOUT_ERROR) {
-            // In external trigger mode, a retrieval timeout is expected when the trigger
-            // signal stops. Treat it the same as an empty retrieval instead of failing
-            // immediately. Other errors (e.g., device disconnect) should still cause
-            // failure.
-            ++emptyRetrievalCount;
-            if (emptyRetrievalCount >= kMaxEmptyRetrievalCount) {
-                std::cout << "No new data received for " << emptyRetrievalCount
-                          << " consecutive retrievals. Stop waiting for data." << std::endl;
+            if (!totalBatch.append(batch))
                 break;
-            }
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         } else {
             showError(status);
@@ -310,37 +462,58 @@ mmind::eye::ProfilerImage captureAsync(mmind::eye::Profiler& profiler)
     mmind::eye::ProfilerInfo profilerInfo;
     showError(profiler.getProfilerInfo(profilerInfo));
 
-    // Select "calib" user set to capture image.
-    const std::string calibSetting{"calib"};
-    mmind::eye::UserSetManager& userSetManager = profiler.userSetManager();
-    std::string successMessage = "Set current set as the \"" + calibSetting + "\" user set.";
-    showError(userSetManager.selectUserSet(calibSetting), successMessage);
+    // Get profiler type to use the correct parameter names and acquisition method
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
 
     mmind::eye::UserSet userSet = profiler.currentUserSet();
+    if (profilerType == mmind::eye::SPLIT_TYPE_PROFILER) {
+        const std::string calibSetting{"calib"};
+        mmind::eye::UserSetManager& userSetManager = profiler.userSetManager();
+        std::string successMessage = "Set current set as the \"" + calibSetting + "\" user set.";
+        auto status = userSetManager.selectUserSet(calibSetting);
+        if (!status.isOK()) {
+            showError(status, successMessage);
+            return {};
+        }
+        showError(status, successMessage);
+        userSet = profiler.currentUserSet();
+    } else if (profilerType == mmind::eye::AIO_PROFILER) {
+        auto status = userSet.setEnumValue("WorkMode", "ScanMode");
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+    }
 
     int dataWidth = 0;
-    showError(
-        userSet.getIntValue(mmind::eye::scan_settings::DataPointsPerProfile::name, dataWidth));
+    showError(userSet.getIntValue(params.dataPointsParameterName, dataWidth));
     int captureLineCount = 0;
-    userSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    userSet.getIntValue(params.lineCountParameterName, captureLineCount);
 
     mmind::eye::ProfileBatch profileBatch(dataWidth);
 
     int dataAcquisitionTriggerSource{};
-    showError(userSet.getEnumValue(mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
+    showError(userSet.getEnumValue(params.triggerSourceParameterName,
                                    dataAcquisitionTriggerSource));
 
     //// Adjust the "Trigger Delay" appropriately to avoid interference between devices and ensure
     /// optimal imaging performance.
     // showError(userSet.setEnumValue(mmind::eye::trigger_settings::TriggerDelay::name, 100));
 
-    bool isSoftwareTrigger =
-        dataAcquisitionTriggerSource ==
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software);
+    bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
 
-    if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
-        return {};
+    if (profilerType == mmind::eye::SPLIT_TYPE_PROFILER) {
+        // Split-type profiler: acquire profile data without using callback
+        if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth,
+                                isSoftwareTrigger))
+            return {};
+    } else {
+        // AIO profiler: acquire the profile data using the callback function
+        if (!acquireProfileDataUsingCallback(profiler, profileBatch, isSoftwareTrigger))
+            return {};
+    }
 
     if (profileBatch.checkFlag(mmind::eye::ProfileBatch::BatchFlag::Incomplete))
         std::cout << "Part of the batch's data is lost, the number of valid profiles is: "
@@ -357,15 +530,43 @@ mmind::eye::ProfilerImage captureAsync(mmind::eye::Profiler& profiler)
 
 // Capture images from profiler
 bool captureImages(mmind::eye::Profiler& profiler,
-                   std::vector<mmind::eye::ProfilerImage>& profilerImages)
+                   std::vector<mmind::eye::ProfilerImage>& profilerImages,
+                   bool disableMoveDirectionCorrection = false)
 {
+    bool shouldDisableMoveDirectionCorrection = false;
+    if (disableMoveDirectionCorrection) {
+        mmind::eye::e_ProfilerType profilerType{};
+        const auto status = profiler.getProfilerType(profilerType);
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+        shouldDisableMoveDirectionCorrection = profilerType == mmind::eye::AIO_PROFILER;
+    }
+
     while (true) {
         // Confirm capture with the user
         if (!confirmCapture()) {
             profiler.disconnect();
             break;
         }
-        auto profilerImage = captureAsync(profiler);
+        mmind::eye::ProfilerImage profilerImage;
+        if (shouldDisableMoveDirectionCorrection) {
+            auto userSet = profiler.currentUserSet();
+            ScopedMoveDirectionCorrectionDisable correctionGuard(userSet);
+            if (!correctionGuard.disable())
+                return false;
+
+            profilerImage = captureAsync(profiler);
+            if (!correctionGuard.restore())
+                return false;
+        } else {
+            profilerImage = captureAsync(profiler);
+        }
+        if (!isProfilerImageValid(profilerImage)) {
+            std::cerr << "Failed to capture a valid profiler image.\n";
+            return false;
+        }
         profilerImages.push_back(profilerImage);
     }
     return true;
@@ -385,6 +586,10 @@ bool captureImages(mmind::eye::Profiler& profiler,
         }
 
         auto img = captureAsync(profiler);
+        if (!isProfilerImageValid(img)) {
+            std::cerr << "Failed to capture a valid profiler image.\n";
+            return false;
+        }
 
         if (isFirst) {
             firstImage = img;

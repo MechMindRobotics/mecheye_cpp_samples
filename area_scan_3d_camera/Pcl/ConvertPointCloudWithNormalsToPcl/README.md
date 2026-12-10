@@ -2,6 +2,8 @@
 
 With this sample, you can obtain the point cloud data with normals from the camera and convert it to the PCL data structure.
 
+The sample requires the PCL `common` and `io` components for point cloud conversion and PLY output. If the PCL `visualization` component is available in the user's build environment, the sample also displays the converted point clouds with PCLVisualizer. If it is unavailable, the sample still builds and saves the PLY files for viewing with an external PLY viewer.
+
 If you have any questions or have anything to share, feel free to post on the [Mech-Mind Online Community](https://community.mech-mind.com/). The community also contains a [specific category for development with Mech-Eye SDK](https://community.mech-mind.com/c/mech-eye-sdk-development/19).
 
 ## Build the Sample
