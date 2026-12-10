@@ -31,6 +31,8 @@ set(SAMPLES
     Basic/TriggerWithSoftwareAndEncoder
     Basic/TriggerWithSoftwareAndFixedRate
     Calibration/MultipleProfilersCalibration
+    Calibration/MoveDirVecCalibration
+    Calibration/WidthExpansionCalibration
     Util/ManageUserSets
     Util/PrintProfilerStatus
     Util/RenderDepthMap
@@ -40,6 +42,9 @@ set(SAMPLES
 
 set(PCL_DEPENDING
     ConvertPointCloudToPcl
+    MultipleProfilersCalibration
+    MoveDirVecCalibration
+    WidthExpansionCalibration
 )
 
 set(OpenCV_DEPENDING

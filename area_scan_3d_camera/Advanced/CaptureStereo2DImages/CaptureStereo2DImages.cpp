@@ -57,23 +57,27 @@ int main()
     case mmind::eye::ColorTypeOf2DCamera::Monochrome:
     {
         mmind::eye::GrayScale2DImage grayImageLeft = stereoLeft.getGrayScaleImage();
-        cvMatLeft =
-            cv::Mat(grayImageLeft.height(), grayImageLeft.width(), CV_8UC1, grayImageLeft.data());
+        cvMatLeft = cv::Mat(grayImageLeft.height(), grayImageLeft.width(), CV_8UC1,
+                            grayImageLeft.data())
+                        .clone();
 
         mmind::eye::GrayScale2DImage grayImageRight = stereoRight.getGrayScaleImage();
         cvMatRight = cv::Mat(grayImageRight.height(), grayImageRight.width(), CV_8UC1,
-                             grayImageRight.data());
+                             grayImageRight.data())
+                         .clone();
         break;
     }
     case mmind::eye::ColorTypeOf2DCamera::Color:
     {
         mmind::eye::Color2DImage colorImageLeft = stereoLeft.getColorImage();
         cvMatLeft = cv::Mat(colorImageLeft.height(), colorImageLeft.width(), CV_8UC3,
-                            colorImageLeft.data());
+                            colorImageLeft.data())
+                        .clone();
 
         mmind::eye::Color2DImage colorImageRight = stereoRight.getColorImage();
         cvMatRight = cv::Mat(colorImageRight.height(), colorImageRight.width(), CV_8UC3,
-                             colorImageRight.data());
+                             colorImageRight.data())
+                         .clone();
         break;
     }
     default:

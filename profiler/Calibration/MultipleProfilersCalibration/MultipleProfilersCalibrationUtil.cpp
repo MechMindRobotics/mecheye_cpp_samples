@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <future>
 #include <unordered_set>
+#include <mutex>
 #include <opencv2/imgcodecs.hpp>
 #include "profiler/api_util.h"
 #include "profiler/parameters/RawImageParameters.h"
@@ -9,15 +11,15 @@
 
 namespace profiler_calibration_util {
 
+std::mutex kMutex;
+
 // Get user input as a string
 std::string getInputCommand()
 {
     std::string command;
     std::cin.clear();
     std::cin >> command;
-    if (std::cin.rdbuf()->in_avail() != 0) {
-        std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
-    }
+    ignoreInputLine();
     return command;
 }
 
@@ -168,6 +170,7 @@ std::vector<mmind::eye::Profiler> findAndConnectMultiProfilerForCalibration()
         }
 
         std::cin >> str;
+        ignoreInputLine();
         if (str == "c" && indices.size() > 1)
             break;
         if (std::regex_match(str.begin(), str.end(), std::regex{"[0-9]+"}) &&
@@ -201,7 +204,7 @@ std::vector<mmind::eye::Profiler> findAndConnectMultiProfilerForCalibration()
     return profilerList;
 }
 
-// Acquire profile data from a profiler
+// Acquire profile data from a profiler (for split-type profiler)
 bool acquireProfileData(mmind::eye::Profiler& profiler, mmind::eye::ProfileBatch& totalBatch,
                         int captureLineCount, int dataWidth, bool isSoftwareTrigger)
 {
@@ -242,6 +245,74 @@ bool acquireProfileData(mmind::eye::Profiler& profiler, mmind::eye::ProfileBatch
     return status.isOK();
 }
 
+// Define the callback function for retrieving the profile data (used by AIO profiler)
+void callbackFunc(const mmind::eye::ProfileBatch& batch, void* pUser)
+{
+    std::unique_lock<std::mutex> lock(kMutex);
+    if (!batch.getErrorStatus().isOK()) {
+        std::cout << "Error occurred during data acquisition." << std::endl;
+        showError(batch.getErrorStatus());
+    }
+    auto* outPutBatch = static_cast<mmind::eye::ProfileBatch*>(pUser);
+    outPutBatch->append(batch);
+}
+
+// Acquire profile data using callback (for AIO profiler).
+bool acquireProfileDataUsingCallback(mmind::eye::Profiler& profiler,
+                                     mmind::eye::ProfileBatch& profileBatch,
+                                     int captureLineCount, bool isSoftwareTrigger)
+{
+    profileBatch.clear();
+
+    // Register the callback function
+    auto status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    std::cout << "Start data acquisition." << std::endl;
+    status = profiler.startAcquisition();
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    if (isSoftwareTrigger) {
+        status = profiler.triggerSoftware();
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+    }
+
+    // Wait until captureLineCount lines have been received, with a timeout safeguard.
+    const auto startTime = std::chrono::steady_clock::now();
+    const auto timeout =
+        std::chrono::seconds(30) + std::chrono::milliseconds(5 * captureLineCount);
+    while (true) {
+        int curHeight = 0;
+        {
+            std::unique_lock<std::mutex> lock(kMutex);
+            curHeight = static_cast<int>(profileBatch.height());
+        }
+        if (curHeight >= captureLineCount)
+            break;
+        if (std::chrono::steady_clock::now() - startTime >= timeout) {
+            std::cout << "Warning: data acquisition timed out. Captured " << curHeight
+                      << " / " << captureLineCount << " lines." << std::endl;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+
+    std::cout << "Stop data acquisition." << std::endl;
+    status = profiler.stopAcquisition();
+    if (!status.isOK())
+        showError(status);
+    return status.isOK();
+}
+
 // Get device information and interact with the user for additional parameters
 mmind::eye::DeviceInfo getDeviceInfo(mmind::eye::Profiler& profiler)
 {
@@ -254,10 +325,22 @@ mmind::eye::DeviceInfo getDeviceInfo(mmind::eye::Profiler& profiler)
     }
     printProfilerInfo(profilerInfo);
 
+    // Get profiler type to use the correct parameter names
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
+
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        status = userSet.setEnumValue("WorkMode", "ScanMode");
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+    }
+
     // Get X-axis resolution
     double xResolution{};
-    status = userSet.getFloatValue(mmind::eye::point_cloud_resolutions::XAxisResolution::name,
-                                   xResolution);
+    status = userSet.getFloatValue(params.xResolutionParameterName, xResolution);
     if (!status.isOK()) {
         showError(status);
         return {};
@@ -267,8 +350,7 @@ mmind::eye::DeviceInfo getDeviceInfo(mmind::eye::Profiler& profiler)
     following equation :
     Y-axis resolution = encoder resolution * Trigger Interval / Trigger Signal Counting Mode * 4*/
     double yResolution{};
-    status =
-        userSet.getFloatValue(mmind::eye::point_cloud_resolutions::YResolution::name, yResolution);
+    status = userSet.getFloatValue(params.yResolutionParameterName, yResolution);
     if (!status.isOK()) {
         showError(status);
         return {};
@@ -276,10 +358,50 @@ mmind::eye::DeviceInfo getDeviceInfo(mmind::eye::Profiler& profiler)
 
     // Get ROI (Region of Interest) value
     mmind::eye::ProfileROI roiValue;
-    status = userSet.getProfileRoiValue(mmind::eye::roi::ROI::name, roiValue);
-    if (!status.isOK()) {
-        showError(status);
-        return {};
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        // AIO profilers expose ROI as individual double parameters instead of a composite ROI node
+        double widthInMM{}, heightInMM{}, offsetXInMM{};
+        status = userSet.getFloatValue("WidthInMM", widthInMM);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+        std::vector<std::string> availableParameterNames;
+        status = userSet.getAvailableParameterNames(availableParameterNames);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+        bool dynamicROIEnabled{};
+        if (std::find(availableParameterNames.begin(), availableParameterNames.end(),
+                      "DynamicROIControlEnable") != availableParameterNames.end()) {
+            status = userSet.getBoolValue("DynamicROIControlEnable", dynamicROIEnabled);
+            if (!status.isOK()) {
+                showError(status);
+                return {};
+            }
+        }
+        const char* heightParameterName =
+            dynamicROIEnabled ? "DynamicROIHeightInMM" : "HeightInMM";
+        status = userSet.getFloatValue(heightParameterName, heightInMM);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+        status = userSet.getFloatValue("OffsetXInMM", offsetXInMM);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+        roiValue.width = widthInMM;
+        roiValue.height = heightInMM;
+        roiValue.xAxisCenter = offsetXInMM + widthInMM / 2;
+    } else {
+        status = userSet.getProfileRoiValue(mmind::eye::roi::ROI::name, roiValue);
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
     }
 
     // Prompt user for downsampling intervals and camera motion direction
@@ -294,8 +416,8 @@ mmind::eye::DeviceInfo getDeviceInfo(mmind::eye::Profiler& profiler)
 
     std::cout << "Please confirm the following device settings:" << std::endl;
     std::cout << "--------------------------------------------" << std::endl;
-    std::cout << "1. X-Axis Resolution (um): " << float(xResolution / 1000) << std::endl;
-    std::cout << "2. Y-Axis Resolution (um): " << float(yResolution / 1000) << std::endl;
+    std::cout << "1. X-Axis Resolution (mm): " << float(xResolution / 1000) << std::endl;
+    std::cout << "2. Y-Axis Resolution (mm): " << float(yResolution / 1000) << std::endl;
     std::cout << "3. Downsampling Factor (X): " << downsampleX << std::endl;
     std::cout << "4. Downsampling Factor (Y): " << downsampleY << std::endl;
     std::cout << "5. Motion Direction Sign: " << directionPositive << std::endl;
@@ -322,37 +444,59 @@ mmind::eye::ProfilerImage captureAsync(mmind::eye::Profiler& profiler)
     mmind::eye::ProfilerInfo profilerInfo;
     showError(profiler.getProfilerInfo(profilerInfo));
 
-    // Select "calib" user set to capture image.
-    const std::string calibSetting{"calib"};
-    mmind::eye::UserSetManager& userSetManager = profiler.userSetManager();
-    std::string successMessage = "Set current set as the \"" + calibSetting + "\" user set.";
-    showError(userSetManager.selectUserSet(calibSetting), successMessage);
+    // Get profiler type to use the correct parameter names and acquisition method
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
 
     mmind::eye::UserSet userSet = profiler.currentUserSet();
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        auto status = userSet.setEnumValue("WorkMode", "ScanMode");
+        if (!status.isOK()) {
+            showError(status);
+            return {};
+        }
+    } else if (profilerType == mmind::eye::SPLIT_TYPE_PROFILER) {
+        const std::string calibSetting{"calib"};
+        mmind::eye::UserSetManager& userSetManager = profiler.userSetManager();
+        std::string successMessage = "Set current set as the \"" + calibSetting + "\" user set.";
+        auto status = userSetManager.selectUserSet(calibSetting);
+        if (!status.isOK()) {
+            showError(status, successMessage);
+            return {};
+        }
+        showError(status, successMessage);
+        userSet = profiler.currentUserSet();
+    }
 
     int dataWidth = 0;
-    showError(
-        userSet.getIntValue(mmind::eye::scan_settings::DataPointsPerProfile::name, dataWidth));
+    showError(userSet.getIntValue(params.dataPointsParameterName, dataWidth));
     int captureLineCount = 0;
-    userSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    userSet.getIntValue(params.lineCountParameterName, captureLineCount);
 
     mmind::eye::ProfileBatch profileBatch(dataWidth);
 
     int dataAcquisitionTriggerSource{};
-    showError(userSet.getEnumValue(mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
+    showError(userSet.getEnumValue(params.triggerSourceParameterName,
                                    dataAcquisitionTriggerSource));
 
     //// Adjust the "Trigger Delay" appropriately to avoid interference between devices and ensure
     /// optimal imaging performance.
     // showError(userSet.setEnumValue(mmind::eye::trigger_settings::TriggerDelay::name, 100));
 
-    bool isSoftwareTrigger =
-        dataAcquisitionTriggerSource ==
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software);
+    bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
 
-    if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
-        return {};
+    if (profilerType == mmind::eye::SPLIT_TYPE_PROFILER) {
+        // Split-type profiler: acquire profile data without using callback
+        if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth,
+                                isSoftwareTrigger))
+            return {};
+    } else {
+        // AIO profiler: acquire the profile data using the callback function
+        if (!acquireProfileDataUsingCallback(profiler, profileBatch, captureLineCount,
+                                             isSoftwareTrigger))
+            return {};
+    }
 
     if (profileBatch.checkFlag(mmind::eye::ProfileBatch::BatchFlag::Incomplete))
         std::cout << "Part of the batch's data is lost, the number of valid profiles is: "
@@ -365,6 +509,11 @@ mmind::eye::ProfilerImage captureAsync(mmind::eye::Profiler& profiler)
         cv::Mat(captureLineCount, dataWidth, CV_8UC1, profileBatch.getIntensityImage().data())
             .clone();
     return result;
+}
+
+bool isProfilerImageValid(const mmind::eye::ProfilerImage& image)
+{
+    return !image.depth.empty() && !image.intensity.empty();
 }
 
 // Convert a 3x4 matrix to a 4x4 homogeneous matrix
@@ -426,6 +575,11 @@ bool captureImagesForEachProfiler(std::vector<mmind::eye::Profiler>& profilerLis
     try {
         for (size_t i = 0; i < container.size(); ++i) {
             mmind::eye::ProfilerImage result = container[i].get();
+            if (!isProfilerImageValid(result)) {
+                std::cerr << "Failed to capture a valid profiler image from profiler " << i
+                          << "." << std::endl;
+                return false;
+            }
             if (i == 0) {
                 majorImage.depth = result.depth.clone(); // Use clone to ensure data independence
                 majorImage.intensity = result.intensity.clone();
@@ -452,6 +606,7 @@ bool loadCalibration(mmind::eye::ProfilerCalibrationInterfaces& calibInstance,
     // Display the user prompt and get file path input
     std::cout << prompt;
     std::cin >> filePath;
+    ignoreInputLine();
 
     // Attempt to load calibration properties from the specified file
     auto loadErrorStatus = calibInstance.loadCalibProperties(filePath);

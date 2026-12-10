@@ -31,7 +31,7 @@
  ******************************************************************************/
 
 /*
-With this sample, you can obtain and save the depth map rendered with the jet color scheme.
+With this sample, you can obtain and save the depth map rendered with the jet color scheme (red for large depth values, blue for small depth values).
 */
 
 #include <opencv2/imgcodecs.hpp>
@@ -68,10 +68,6 @@ bool acquireProfileDataUsingCallback(mmind::eye::Profiler& profiler,
                                      mmind::eye::ProfileBatch& profileBatch, bool isSoftwareTrigger)
 {
     profileBatch.clear();
-
-    // Set a large value for CallbackRetrievalTimeout
-    showError(profiler.currentUserSet().setIntValue(
-        mmind::eye::scan_settings::CallbackRetrievalTimeout::name, 60000));
 
     // Register the callback function
     auto status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
@@ -136,24 +132,26 @@ cv::Mat renderDepthData(const cv::Mat& depth)
     double minDepthValue, maxDepthValue;
     cv::minMaxLoc(depth, &minDepthValue, &maxDepthValue, nullptr, nullptr, mask);
 
+    // Replace NaN with 0 before convertTo to avoid undefined behavior across platforms
+    cv::Mat depthFiltered;
+    depth.copyTo(depthFiltered);
+    depthFiltered.setTo(0, ~mask);
+
     cv::Mat depth8U;
     isApprox0(maxDepthValue - minDepthValue)
-        ? depth.convertTo(depth8U, CV_8UC1)
-        : depth.convertTo(depth8U, CV_8UC1, (255.0 / (minDepthValue - maxDepthValue)),
-                          (((maxDepthValue * 255.0) / (maxDepthValue - minDepthValue)) + 1));
+        ? depthFiltered.convertTo(depth8U, CV_8UC1)
+        : depthFiltered.convertTo(depth8U, CV_8UC1, (255.0 / (maxDepthValue - minDepthValue)),
+                                  (-(minDepthValue * 255.0) / (maxDepthValue - minDepthValue) + 1));
 
     if (depth8U.empty())
         return cv::Mat();
 
+    // Use original NaN mask to black out invalid pixels (not depth8U==0, which is unreliable)
+    depth8U.setTo(0, ~mask);
+
     cv::Mat coloredDepth;
     cv::applyColorMap(depth8U, coloredDepth, cv::COLORMAP_JET);
-    coloredDepth.forEach<cv::Vec3b>([&](auto& val, const int* pos) {
-        if (!depth8U.ptr<uchar>(pos[0])[pos[1]]) {
-            val[0] = 0;
-            val[1] = 0;
-            val[2] = 0;
-        }
-    });
+    coloredDepth.setTo(cv::Scalar(0, 0, 0), ~mask);
     return coloredDepth;
 }
 
@@ -167,7 +165,8 @@ void saveRenderedDepthMap(const mmind::eye::ProfileBatch& batch, int lineCount, 
         return;
     }
 
-    cv::Mat depth = cv::Mat(lineCount, width, CV_32FC1, batch.getDepthMap().data());
+    auto depthData = batch.getDepthMap();
+    cv::Mat depth = cv::Mat(lineCount, width, CV_32FC1, depthData.data());
     cv::Mat renderedDepth = renderDepthData(depth);
 
     cv::imwrite(path, renderedDepth);
@@ -198,25 +197,32 @@ int main()
     }
 
     mmind::eye::UserSet userSet = profiler.currentUserSet();
+    // Get profiler type and params
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
+
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        userSet.setEnumValue("WorkMode", "ScanMode");
+    }
+
+
 
     int dataWidth = 0;
     // Get the number of data points in each profile
-    showError(
-        userSet.getIntValue(mmind::eye::scan_settings::DataPointsPerProfile::name, dataWidth));
+    showError(userSet.getIntValue(params.dataPointsParameterName, dataWidth), {},
+              params.dataPointsParameterName);
     int captureLineCount = 0;
     // Get the current value of the "Scan Line Count" parameter
-    userSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    userSet.getIntValue(params.lineCountParameterName, captureLineCount);
 
     // Define a ProfileBatch object to store the profile data
     mmind::eye::ProfileBatch profileBatch(dataWidth);
 
     int dataAcquisitionTriggerSource{};
-    showError(userSet.getEnumValue(mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-                                   dataAcquisitionTriggerSource));
-    bool isSoftwareTrigger =
-        dataAcquisitionTriggerSource ==
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software);
+    showError(userSet.getEnumValue(params.triggerSourceParameterName, dataAcquisitionTriggerSource),
+              {}, params.triggerSourceParameterName);
+    bool isSoftwareTrigger = (dataAcquisitionTriggerSource == 0);
 
     // Acquire the profile data using the callback function
     if (!acquireProfileDataUsingCallback(profiler, profileBatch, isSoftwareTrigger))

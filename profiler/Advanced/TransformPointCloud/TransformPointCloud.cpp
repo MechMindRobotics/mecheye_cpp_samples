@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  *BSD 3-Clause License
  *
  *Copyright (c) 2016-2025, Mech-Mind Robotics Technologies Co., Ltd.
@@ -90,51 +90,89 @@ bool acquireProfileData(mmind::eye::Profiler& profiler, mmind::eye::ProfileBatch
     return status.isOK();
 }
 
-void setParameters(mmind::eye::UserSet& userSet)
+// Define the callback function for retrieving the profile data
+void callbackFunc(const mmind::eye::ProfileBatch& batch, void* pUser)
+{
+    std::unique_lock<std::mutex> lock(kMutex);
+    if (!batch.getErrorStatus().isOK()) {
+        std::cout << "Error occurred during data acquisition." << std::endl;
+        showError(batch.getErrorStatus());
+    }
+    auto* outPutBatch = static_cast<mmind::eye::ProfileBatch*>(pUser);
+    outPutBatch->append(batch);
+}
+
+bool acquireProfileDataUsingCallback(mmind::eye::Profiler& profiler,
+                                     mmind::eye::ProfileBatch& profileBatch, bool isSoftwareTrigger)
+{
+    profileBatch.clear();
+
+    // Register the callback function
+    auto status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    // Call startAcquisition() to enter the laser profiler into the acquisition ready status
+    std::cout << "Start data acquisition." << std::endl;
+    status = profiler.startAcquisition();
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    // Call triggerSoftware() to start the data acquisition
+    if (isSoftwareTrigger) {
+        status = profiler.triggerSoftware();
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+    }
+
+    while (true) {
+        std::unique_lock<std::mutex> lock(kMutex);
+        if (profileBatch.isEmpty()) {
+            lock.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        } else
+            break;
+    }
+
+    std::cout << "Stop data acquisition." << std::endl;
+    status = profiler.stopAcquisition();
+    if (!status.isOK())
+        showError(status);
+    return status.isOK();
+}
+
+void setParameters(mmind::eye::UserSet& userSet, const mmind::eye::ProfilerParams& params,
+                   mmind::eye::e_ProfilerType profilerType)
 {
     // Set the "Data Acquisition Trigger Source" parameter to "Software"
-    showError(userSet.setEnumValue(
-        mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software)));
-
-    // Set the "Line Scan Trigger Source" parameter to "Fixed rate"
-    showError(userSet.setEnumValue(
-        mmind::eye::trigger_settings::LineScanTriggerSource::name,
-        static_cast<int>(mmind::eye::trigger_settings::LineScanTriggerSource::Value::FixedRate)));
+    showError(userSet.setEnumValue(params.lineScanTriggerSourceParameterName, "FixedRate"));
     // Set the "Software Trigger Rate" to 1000 Hz
-    showError(userSet.setFloatValue(mmind::eye::trigger_settings::SoftwareTriggerRate::name, 1000));
+    showError(userSet.setFloatValue(params.lineTriggerRateParameterName, 1000));
 
     // Set the "Scan Line Count" parameter (the number of lines to be scanned) to 1600
-    showError(userSet.setIntValue(mmind::eye::scan_settings::ScanLineCount::name, 1600));
+    showError(userSet.setIntValue(params.lineCountParameterName, 1600));
 }
 
 // Convert the profile data to an untextured point cloud in the custom reference frame and save it
 // to a PLY file.
 void convertBatchToPointCloudWithTransformation(
-    mmind::eye::ProfileBatch& batch, const mmind::eye::UserSet& userSet,
-    const mmind::eye::FrameTransformation& coordinateTransformation)
+    mmind::eye::ProfileBatch& batch, mmind::eye::UserSet& userSet,
+    const mmind::eye::FrameTransformation& coordinateTransformation,
+    const mmind::eye::ProfilerParams& params, const mmind::eye::e_ProfilerType profilerType)
 {
     if (batch.isEmpty())
         return;
-
-    // Get the X-axis resolution
     double xResolution{};
-    auto status = userSet.getFloatValue(mmind::eye::point_cloud_resolutions::XAxisResolution::name,
-                                        xResolution);
-    if (!status.isOK()) {
-        showError(status);
-        return;
-    }
-
-    // Get the Y resolution
     double yResolution{};
-    status =
-        userSet.getFloatValue(mmind::eye::point_cloud_resolutions::YResolution::name, yResolution);
-    if (!status.isOK()) {
-        showError(status);
+    if (!getResolution(userSet, profilerType, xResolution, yResolution))
         return;
-    }
+
     // // Uncomment the following lines for custom Y Unit
     // // Prompt to enter the desired encoder resolution, which is the travel distance corresponding
     // // to
@@ -154,23 +192,22 @@ void convertBatchToPointCloudWithTransformation(
     // }
 
     int lineScanTriggerSource{};
-    status = userSet.getEnumValue(mmind::eye::trigger_settings::LineScanTriggerSource::name,
-                                  lineScanTriggerSource);
+    auto status =
+        userSet.getEnumValue(params.lineScanTriggerSourceParameterName, lineScanTriggerSource);
     if (!status.isOK()) {
         showError(status);
         return;
     }
 
-    bool useEncoderValues =
-        lineScanTriggerSource ==
-        static_cast<int>(mmind::eye::trigger_settings::LineScanTriggerSource::Value::Encoder);
+    bool useEncoderValues = lineScanTriggerSource == 1;
 
     int triggerInterval{};
-    status = userSet.getIntValue(mmind::eye::trigger_settings::EncoderTriggerInterval::name,
-                                 triggerInterval);
-    if (!status.isOK()) {
-        showError(status);
-        return;
+    if (useEncoderValues) {
+        status = userSet.getIntValue(params.encoderTriggerIntervalParameterName, triggerInterval);
+        if (!status.isOK()) {
+            showError(status);
+            return;
+        }
     }
 
     std::cout << "Save the transformed point cloud." << std::endl;
@@ -195,31 +232,49 @@ int main()
 
     mmind::eye::UserSet userSet = profiler.currentUserSet();
 
+    // Get profiler type and params
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
+
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        userSet.setEnumValue("WorkMode", "ScanMode");
+    }
+
     // Set the parameters
-    setParameters(userSet);
+    setParameters(userSet, params, profilerType);
 
     int dataWidth = 0;
     // Get the number of data points in each profile
-    showError(
-        userSet.getIntValue(mmind::eye::scan_settings::DataPointsPerProfile::name, dataWidth));
+    showError(userSet.getIntValue(params.dataPointsParameterName, dataWidth));
     int captureLineCount = 0;
     // Get the current value of the "Scan Line Count" parameter
-    userSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    showError(userSet.getIntValue(params.lineCountParameterName, captureLineCount));
 
     // Define a ProfileBatch object to store the profile data
     mmind::eye::ProfileBatch profileBatch(dataWidth);
 
     int dataAcquisitionTriggerSource{};
-    showError(userSet.getEnumValue(mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-                                   dataAcquisitionTriggerSource));
-    bool isSoftwareTrigger =
-        dataAcquisitionTriggerSource ==
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software);
+    showError(
+        userSet.getEnumValue(params.triggerSourceParameterName, dataAcquisitionTriggerSource));
+    bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
 
-    // Acquire profile data without using callback
-    if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
-        return -1;
+    // Set a large value for CallbackRetrievalTimeout
+    if (!params.callbackRetrievalTimeoutParameterName.empty())
+        showError(
+            userSet.setIntValue(params.callbackRetrievalTimeoutParameterName, 60000));
+
+    if (profilerType == mmind::eye::e_ProfilerType::SPLIT_TYPE_PROFILER) {
+        // Split-type profiler: acquire profile data without using callback
+        if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth,
+                                isSoftwareTrigger))
+            return -1;
+
+    } else {
+        // AIO profiler: acquire the profile data using the callback function
+        if (!acquireProfileDataUsingCallback(profiler, profileBatch, isSoftwareTrigger))
+            return -1;
+    }
 
     if (profileBatch.checkFlag(mmind::eye::ProfileBatch::BatchFlag::Incomplete))
         std::cout << "Part of the batch's data is lost, the number of valid profiles is: "
@@ -241,7 +296,8 @@ int main()
                   << std::endl;
     }
     // Transform the reference frame, generate the untextured point cloud, and save the point cloud
-    convertBatchToPointCloudWithTransformation(profileBatch, userSet, transformation);
+    convertBatchToPointCloudWithTransformation(profileBatch, userSet, transformation, params,
+                                               profilerType);
 
     // Disconnect from the laser profiler
     profiler.disconnect();

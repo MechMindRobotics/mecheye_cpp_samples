@@ -39,6 +39,7 @@ connection status and line trigger missed event.
 #include <iomanip>
 #include <sstream>
 #include <thread>
+#include <mutex>
 #include "profiler/Profiler.h"
 #include "profiler/ProfilerEvent.h"
 #include "profiler/api_util.h"
@@ -79,6 +80,66 @@ bool acquireProfileData(mmind::eye::Profiler& profiler, mmind::eye::ProfileBatch
         }
     }
 
+    std::cout << "Stop data acquisition." << std::endl;
+    status = profiler.stopAcquisition();
+    if (!status.isOK())
+        showError(status);
+    return status.isOK();
+}
+
+// Define the callback function for retrieving the profile data
+std::mutex kMutex;
+void callbackFunc(const mmind::eye::ProfileBatch& batch, void* pUser)
+{
+    std::unique_lock<std::mutex> lock(kMutex);
+    if (!batch.getErrorStatus().isOK()) {
+        std::cout << "Error occurred during data acquisition." << std::endl;
+        showError(batch.getErrorStatus());
+    }
+    auto* outPutBatch = static_cast<mmind::eye::ProfileBatch*>(pUser);
+    outPutBatch->append(batch);
+}
+
+bool acquireProfileDataUsingCallback(mmind::eye::Profiler& profiler,
+                                     mmind::eye::ProfileBatch& profileBatch, bool isSoftwareTrigger)
+{
+    profileBatch.clear();
+
+    // Register the callback function
+    auto status = profiler.registerAcquisitionCallback(callbackFunc, &profileBatch);
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    // Call startAcquisition() to enter the laser profiler into the acquisition ready status
+    std::cout << "Start data acquisition." << std::endl;
+    status = profiler.startAcquisition();
+    if (!status.isOK()) {
+        showError(status);
+        return false;
+    }
+
+    // Call triggerSoftware() to start the data acquisition
+    if (isSoftwareTrigger) {
+        status = profiler.triggerSoftware();
+        if (!status.isOK()) {
+            showError(status);
+            return false;
+        }
+    }
+
+    while (true) {
+        std::unique_lock<std::mutex> lock(kMutex);
+        if (profileBatch.isEmpty()) {
+            lock.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        } else
+            break;
+    }
+
+    // Wait for a while to ensure that the event callback function can be triggered and printed
+    std::this_thread::sleep_for(std::chrono::seconds(1));
     std::cout << "Stop data acquisition." << std::endl;
     status = profiler.stopAcquisition();
     if (!status.isOK())
@@ -144,7 +205,7 @@ int main()
     const auto callback =
         std::bind(callbackWithPUser, std::placeholders::_1, std::placeholders::_2, nullptr);
 
-    // Set the heartbeat interval to 2 seconds
+    // Set the heartbeat timeout to 2 seconds for the disconnect event.
     profiler.setHeartbeatInterval(2000);
 
     std::vector<mmind::eye::ProfilerEvent::EventInfo> supportedEvents;
@@ -171,29 +232,45 @@ int main()
     }
 
     auto userSet = profiler.currentUserSet();
+    // Get profiler type and params
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
+
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        userSet.setEnumValue("WorkMode", "ScanMode");
+    }
 
     int dataWidth = 0;
     // Get the number of data points in each profile
-    showError(
-        userSet.getIntValue(mmind::eye::scan_settings::DataPointsPerProfile::name, dataWidth));
+    showError(userSet.getIntValue(params.dataPointsParameterName, dataWidth), {},
+              params.dataPointsParameterName);
     int captureLineCount = 0;
     // Get the current value of the "Scan Line Count" parameter
-    userSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name, captureLineCount);
+    userSet.getIntValue(params.lineCountParameterName, captureLineCount);
 
     // Define a ProfileBatch object to store the profile data
     mmind::eye::ProfileBatch profileBatch(dataWidth);
 
     int dataAcquisitionTriggerSource{};
-    showError(userSet.getEnumValue(mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-                                   dataAcquisitionTriggerSource));
-    bool isSoftwareTrigger =
-        dataAcquisitionTriggerSource ==
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software);
 
-    // Acquire profile data without using callback
-    if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth, isSoftwareTrigger))
-        return -1;
+    showError(userSet.getEnumValue(params.triggerSourceParameterName, dataAcquisitionTriggerSource),
+              {}, params.triggerSourceParameterName);
+    bool isSoftwareTrigger = (dataAcquisitionTriggerSource == 0);
+    // Set a large value for CallbackRetrievalTimeout
+    if (!params.callbackRetrievalTimeoutParameterName.empty())
+        showError(
+            userSet.setIntValue(params.callbackRetrievalTimeoutParameterName, 60000));
+    if (profilerType == mmind::eye::e_ProfilerType::SPLIT_TYPE_PROFILER) {
+        // Split-type profiler: acquire profile data without using callback
+        if (!acquireProfileData(profiler, profileBatch, captureLineCount, dataWidth,
+                                isSoftwareTrigger))
+            return -1;
+    } else {
+        // AIO profiler: acquire the profile data using the callback function
+        if (!acquireProfileDataUsingCallback(profiler, profileBatch, isSoftwareTrigger))
+            return -1;
+    }
 
     std::cout << "Unregister the callback function for the following event: "
               << supportedEvents.front().eventName << std::endl;

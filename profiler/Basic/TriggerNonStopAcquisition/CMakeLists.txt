@@ -2,7 +2,7 @@
 
 project (TriggerNonStopAcquisition)
 
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
 
 set(Files ${PROJECT_SOURCE_DIR}/TriggerNonStopAcquisition.cpp)
 

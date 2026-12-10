@@ -49,16 +49,25 @@ resulting intensity images and depth maps.
 #include "profiler/parameters/RawImageParameters.h"
 #include "profiler/parameters/ScanParameters.h"
 
+using namespace mmind::eye;
+
 namespace {
 std::mutex kMutex;
 constexpr int kRetrieveFrameCount = 3;
 
-void setParameters(mmind::eye::UserSet& userSet)
+void setParameters(mmind::eye::UserSet& userSet, e_ProfilerType profilerType)
 {
-    // Set the "Data Acquisition Method" parameter to "Nonstop"
-    showError(userSet.setEnumValue(
-        mmind::eye::trigger_settings::DataAcquisitionMethod::name,
-        static_cast<int>(mmind::eye::trigger_settings::DataAcquisitionMethod::Value::Nonstop)));
+    if (profilerType == e_ProfilerType::SPLIT_TYPE_PROFILER) {
+        // For split-type, use Nonstop acquisition method
+        showError(userSet.setEnumValue(
+            mmind::eye::trigger_settings::DataAcquisitionMethod::name,
+            static_cast<int>(mmind::eye::trigger_settings::DataAcquisitionMethod::Value::Nonstop)));
+    } else if (profilerType == e_ProfilerType::AIO_PROFILER) {
+        // For AIO profiler, set AcquisitionMode to Continuous and DataAcquisitionMethod to
+        // MultiFramePerPulse for non-stop acquisition
+        showError(userSet.setEnumValue("AcquisitionMode", "Continuous"));
+        showError(userSet.setEnumValue("DataAcquisitionMethod", "MultiFramePerPulse"));
+    }
 
     // // Set the "Data Acquisition Trigger Source" parameter to "Software"
     // showError(userSet.setEnumValue(
@@ -176,17 +185,24 @@ int main()
     }
 
     mmind::eye::UserSet userSet = profiler.currentUserSet();
+    // Get profiler type and params
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+    auto params = mmind::eye::getProfilerParams(profilerType);
 
-    // Set the parameters
-    setParameters(userSet);
+    if (profilerType == mmind::eye::AIO_PROFILER) {
+        userSet.setEnumValue("WorkMode", "ScanMode");
+    }
+
+    // Query profiler type after connecting to determine which parameter set to use
+
+    // Set the parameters based on detected profiler type
+    setParameters(userSet, profilerType);
 
     int dataAcquisitionTriggerSource{};
-    showError(userSet.getEnumValue(mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-                                   dataAcquisitionTriggerSource));
-    bool isSoftwareTrigger =
-        dataAcquisitionTriggerSource ==
-        static_cast<int>(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software);
+    showError(
+        userSet.getEnumValue(params.triggerSourceParameterName, dataAcquisitionTriggerSource));
+    bool isSoftwareTrigger = dataAcquisitionTriggerSource == 0;
 
     // Acquire the profile data using the callback function
     if (!acquireProfileDataUsingCallback(profiler, isSoftwareTrigger))

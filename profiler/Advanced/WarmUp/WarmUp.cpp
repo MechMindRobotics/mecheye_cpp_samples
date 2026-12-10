@@ -1,4 +1,4 @@
-﻿/*******************************************************************************
+/*******************************************************************************
  *BSD 3-Clause License
  *
  *Copyright (c) 2016-2025, Mech-Mind Robotics Technologies Co., Ltd.
@@ -59,22 +59,19 @@ for stabilization and not saved.
 
 namespace {
 std::atomic<bool> kStopWarmup{false};
-const int kMinScanLineNum = 1;
-const int kMaxScanLineNum = 20000;
+constexpr int kMinScanLineNum = 1;
+constexpr int kMaxScanLineNum = 20000;
 constexpr int kDefaultWarmupMinutes = 30;
 constexpr int kDefaultIntervalSeconds = 5;
 constexpr int kMinWarmupMinutes = 30;
 constexpr int kMaxWarmupMinutes = 90;
 constexpr int kMinIntervalSeconds = 3;
 constexpr int kMaxIntervalSeconds = 30;
-std::condition_variable* g_captureCvPtr = nullptr;
 
 void handleInterrupt(int)
 {
-    std::cout << "\n[Interrupt] Ctrl+C received. Preparing to stop warmup..." << std::endl;
+    std::cout << "\n[Interrupt] Ctrl+C received. Prepare to stop warmup..." << std::endl;
     kStopWarmup.store(true);
-    if (g_captureCvPtr)
-        g_captureCvPtr->notify_all();
 }
 } // namespace
 
@@ -97,6 +94,8 @@ public:
         }
 
         _isConnected = true;
+        _profiler.getProfilerType(_profilerType);
+        _params = mmind::eye::getProfilerParams(_profilerType);
         if (!switchToWarmupUserSet() || !setWarmupAutoParams()) {
             return false;
         }
@@ -121,6 +120,13 @@ public:
         std::cout << "LNX Profiler warmup starting. Warmup time: " << _warmupMinutes
                   << " minutes, sample interval: " << _intervalSeconds << " seconds." << std::endl;
         std::cout << "[Info] Warmup loop started..." << std::endl;
+        if (_profilerType == mmind::eye::AIO_PROFILER) {
+            auto status = _profiler.currentUserSet().setEnumValue("WorkMode", "ScanMode");
+            if (!status.isOK()) {
+                showError(status);
+                return;
+            }
+        }
         auto status = _profiler.startAcquisition();
         if (!status.isOK()) {
             showError(status);
@@ -135,7 +141,6 @@ public:
         }
         std::cout << "LNX Profiler warmup finished." << std::endl;
     }
-    std::condition_variable& getConditionVariable() { return _captureCv; }
     ~WarmUp() { cleanup(); }
 
 private:
@@ -149,14 +154,14 @@ private:
         double currentSoftwareTriggerRate = 0.0;
 
         {
-            auto status = userSet.getIntValue(mmind::eye::scan_settings::ScanLineCount::name,
+            auto status = userSet.getIntValue(_params.lineCountParameterName,
                                               currentScanLineCount);
             if (!status.isOK()) {
                 showError(status);
                 return false;
             }
 
-            status = userSet.getFloatValue(mmind::eye::trigger_settings::SoftwareTriggerRate::name,
+            status = userSet.getFloatValue(_params.lineTriggerRateParameterName,
                                            currentSoftwareTriggerRate);
             if (!status.isOK()) {
                 showError(status);
@@ -164,7 +169,7 @@ private:
             }
         }
 
-        auto status = userSet.getFloatValue(mmind::eye::trigger_settings::MaxScanRate::name,
+        auto status = userSet.getFloatValue(_params.maxScanRateParameterName,
                                             _maxSoftwareTriggerRate);
         if (!status.isOK()) {
             showError(status);
@@ -191,7 +196,7 @@ private:
                     break;
                 } else {
                     std::cout << "[Error] Scan line count must be in range " << kMinScanLineNum
-                              << "–" << kMaxScanLineNum << "." << std::endl;
+                              << "-" << kMaxScanLineNum << "." << std::endl;
                 }
             } catch (...) {
                 std::cout << "[Error] Invalid input. Please enter a valid integer." << std::endl;
@@ -216,7 +221,7 @@ private:
                     break;
                 } else {
                     std::cout << "[Error] Software trigger rate must be in range "
-                              << _minSoftwareTriggerRate << "–" << _maxSoftwareTriggerRate << "."
+                              << _minSoftwareTriggerRate << "-" << _maxSoftwareTriggerRate << "."
                               << std::endl;
                 }
             } catch (...) {
@@ -228,14 +233,14 @@ private:
                   << ", softwareTriggerRate = " << softwareTriggerRate << " Hz" << std::endl;
 
         auto setStatus1 =
-            userSet.setIntValue(mmind::eye::scan_settings::ScanLineCount::name, scanLineCount);
+            userSet.setIntValue(_params.lineCountParameterName, scanLineCount);
         if (!setStatus1.isOK()) {
             showError(setStatus1);
             return false;
         }
 
         auto setStatus2 = userSet.setFloatValue(
-            mmind::eye::trigger_settings::SoftwareTriggerRate::name, softwareTriggerRate);
+            _params.lineTriggerRateParameterName, softwareTriggerRate);
         if (!setStatus2.isOK()) {
             showError(setStatus2);
             return false;
@@ -249,28 +254,25 @@ private:
                      "for warmup."
                   << std::endl;
         auto userSet = _profiler.currentUserSet();
-        auto status = userSet.setEnumValue(
-            mmind::eye::trigger_settings::LineScanTriggerSource::name,
-            static_cast<int>(
-                mmind::eye::trigger_settings::LineScanTriggerSource::Value::FixedRate));
+        auto status = userSet.setEnumValue(_params.lineScanTriggerSourceParameterName, "FixedRate");
         if (!status.isOK()) {
             showError(status);
             return false;
         }
 
-        status = userSet.setEnumValue(
-            mmind::eye::trigger_settings::DataAcquisitionTriggerSource::name,
-            static_cast<int>(
-                mmind::eye::trigger_settings::DataAcquisitionTriggerSource::Value::Software));
+        status = userSet.setEnumValue(_params.triggerSourceParameterName, "Software");
         if (!status.isOK()) {
             showError(status);
             return false;
         }
 
-        status = userSet.setEnumValue(
-            mmind::eye::trigger_settings::DataAcquisitionMethod::name,
-            static_cast<int>(
-                mmind::eye::trigger_settings::DataAcquisitionMethod::Value::Frame_Based));
+        if (_profilerType == mmind::eye::AIO_PROFILER) {
+            status = userSet.setEnumValue(
+                mmind::eye::trigger_settings::DataAcquisitionMethod::name, "OneFramePerPulse");
+        } else {
+            status = userSet.setEnumValue(
+                mmind::eye::trigger_settings::DataAcquisitionMethod::name, "Frame_Based");
+        }
         if (!status.isOK()) {
             showError(status);
             return false;
@@ -295,7 +297,11 @@ private:
         const int totalWaitMs = _intervalSeconds * 1000;
 
         while (!kStopWarmup.load() && waitedMs < totalWaitMs) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(pollIntervalMs));
+            std::unique_lock<std::mutex> lock(_waitMutex);
+            if (_captureCv.wait_for(lock, std::chrono::milliseconds(pollIntervalMs),
+                                    [this] { return kStopWarmup.load(); })) {
+                return true;
+            }
             waitedMs += pollIntervalMs;
         }
         return kStopWarmup.load();
@@ -309,8 +315,10 @@ private:
 
     void finishCaptureSuccessfully()
     {
-        std::lock_guard<std::mutex> lock(_captureMutex);
-        _isCapturing = false;
+        {
+            std::lock_guard<std::mutex> lock(_captureMutex);
+            _isCapturing = false;
+        }
         _captureCv.notify_one();
     }
 
@@ -375,9 +383,30 @@ private:
     {
         try {
             if (!_originalUserSet.empty()) {
-                _profiler.userSetManager().selectUserSet(_originalUserSet);
-                _profiler.userSetManager().deleteUserSet(_warmupUserSet);
-                std::cout << "[Info] User set restored to: " << _originalUserSet << std::endl;
+                if (_profilerType == mmind::eye::AIO_PROFILER) {
+                    // Restore the parameters modified during warmup.
+                    auto userSet = _profiler.currentUserSet();
+                    userSet.setEnumValue(
+                        _params.lineScanTriggerSourceParameterName,
+                        _savedLineScanTriggerSource);
+                    userSet.setEnumValue(
+                        _params.triggerSourceParameterName,
+                        _savedDataAcqTriggerSource);
+                    userSet.setEnumValue(
+                        mmind::eye::trigger_settings::DataAcquisitionMethod::name,
+                        _savedDataAcqMethod);
+                    userSet.setIntValue(_params.lineCountParameterName,
+                                        _savedScanLineCount);
+                    userSet.setFloatValue(
+                        _params.lineTriggerRateParameterName,
+                        _savedSoftwareTriggerRate);
+                    userSet.saveAllParametersToDevice();
+                    std::cout << "[Info] Warmup parameters restored." << std::endl;
+                } else {
+                    _profiler.userSetManager().selectUserSet(_originalUserSet);
+                    _profiler.userSetManager().deleteUserSet(_warmupUserSet);
+                    std::cout << "[Info] User set restored to: " << _originalUserSet << std::endl;
+                }
             }
         } catch (...) {
             std::cerr << "[Error] Failed to restore user set." << std::endl;
@@ -417,6 +446,32 @@ private:
         }
         std::cout << "[Info] Original user set: " << _originalUserSet << std::endl;
 
+        // AIO profilers do not support adding or deleting user sets.
+        // Save the parameters that will be modified during warmup and restore them in cleanup.
+        if (_profilerType == mmind::eye::AIO_PROFILER) {
+            auto userSet = _profiler.currentUserSet();
+            status = userSet.getEnumValue(
+                _params.lineScanTriggerSourceParameterName,
+                _savedLineScanTriggerSource);
+            if (!status.isOK()) { showError(status); return false; }
+            status = userSet.getEnumValue(
+                _params.triggerSourceParameterName,
+                _savedDataAcqTriggerSource);
+            if (!status.isOK()) { showError(status); return false; }
+            status = userSet.getEnumValue(
+                mmind::eye::trigger_settings::DataAcquisitionMethod::name,
+                _savedDataAcqMethod);
+            if (!status.isOK()) { showError(status); return false; }
+            status = userSet.getIntValue(_params.lineCountParameterName,
+                                         _savedScanLineCount);
+            if (!status.isOK()) { showError(status); return false; }
+            status = userSet.getFloatValue(
+                _params.lineTriggerRateParameterName,
+                _savedSoftwareTriggerRate);
+            if (!status.isOK()) { showError(status); return false; }
+            return true;
+        }
+
         std::vector<std::string> userSetNames;
         if (!_profiler.userSetManager().getAllUserSetNames(userSetNames).isOK()) {
             std::cerr << "[Warning] Failed to get all user set names.\n";
@@ -435,7 +490,8 @@ private:
         }
 
         if (!_profiler.userSetManager().selectUserSet(_warmupUserSet).isOK()) {
-            std::cerr << "[Warning] Failed to switch to user set '" << _warmupUserSet << "'.\n";
+            std::cerr << "[Warning] Failed to switch to user set '" << _warmupUserSet
+                      << "'.\n";
             return false;
         }
         return true;
@@ -477,17 +533,27 @@ private:
     mmind::eye::Profiler _profiler;
     std::atomic<bool> _isCapturing{false};
     std::mutex _captureMutex;
+    std::mutex _waitMutex;
     std::condition_variable _captureCv;
     std::string _originalUserSet;
     std::string _warmupUserSet;
     std::atomic<int> _sampleCount{0};
     bool _isConnected{false};
+    mmind::eye::e_ProfilerType _profilerType{};
+    mmind::eye::ProfilerParams _params;
     int _warmupMinutes;
     int _intervalSeconds;
 
     const double _minSoftwareTriggerRate = 2.0;
     double _maxSoftwareTriggerRate = 0.0;
     std::future<void> _task;
+
+    // Saved parameters for AIO profiler restore.
+    int _savedLineScanTriggerSource{0};
+    int _savedDataAcqTriggerSource{0};
+    int _savedDataAcqMethod{0};
+    int _savedScanLineCount{0};
+    double _savedSoftwareTriggerRate{0.0};
 };
 
 struct CommandLineArgs
@@ -537,9 +603,9 @@ CommandLineArgs parseArguments(int argc, char* argv[])
                 << "Usage:\n"
                 << "  " << argv[0] << " [options]\n"
                 << "Options:\n"
-                << "  -w, --warmup-time <minutes>     Set warmup duration (30–90 minutes, default: "
+                << "  -w, --warmup-time <minutes>     Set warmup duration (30-90 minutes, default: "
                 << kDefaultWarmupMinutes << ")\n"
-                << "  -i, --sample-interval <seconds> Set sample interval (3–30 seconds, default: "
+                << "  -i, --sample-interval <seconds> Set sample interval (3-30 seconds, default: "
                 << kDefaultIntervalSeconds << ")\n"
                 << "  -h, --help                      Show this help message\n";
             std::exit(0);
@@ -558,10 +624,12 @@ int main(int argc, char** argv)
 {
     CommandLineArgs args = parseArguments(argc, argv);
     std::signal(SIGINT, handleInterrupt);
+
     WarmUp warmup(args.warmupTimeMinutes, args.sampleIntervalSeconds);
-    g_captureCvPtr = &(warmup.getConditionVariable());
+
     if (!warmup.init())
         return -1;
+
     warmup.run();
     return 0;
 }

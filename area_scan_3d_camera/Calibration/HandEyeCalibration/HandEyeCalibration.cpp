@@ -39,6 +39,7 @@ complete hand-eye calibration.
 #include "area_scan_3d_camera/Camera.h"
 #include "area_scan_3d_camera/api_util.h"
 #include "HandEyeCalibrationUtil.h"
+#include <iomanip>
 #include <opencv2/highgui/highgui.hpp>
 
 int main()
@@ -90,7 +91,8 @@ int main()
                 std::string colorFile = "Original2DImage_" + std::to_string(poseIndex);
                 colorFile += ".png";
                 cv::Mat testImg = cv::Mat(frame2D.imageSize().height, frame2D.imageSize().width,
-                                          CV_8UC3, frame2D.getColorImage().data());
+                                          CV_8UC3, frame2D.getColorImage().data())
+                                          .clone();
                 //                cv::namedWindow("Original 2D Image", 0);
                 //                cv::resizeWindow("Original 2D Image", frame2D.imageSize().width /
                 //                2,
@@ -188,12 +190,43 @@ int main()
         case CommandType::Calibrate: // Calculate extrinsic parameters.
         {
             calibrate = true;
-            mmind::eye::ErrorStatus status = calibration.calculateExtrinsics(camera, cameraToBase);
+            mmind::eye::HandEyeCalibration::CalibrationResult calibrationResult;
+            mmind::eye::ErrorStatus status =
+                calibration.calculateExtrinsics(camera, cameraToBase, calibrationResult);
             showError(status);
             if (status.isOK()) {
                 std::cout << "The extrinsic parameters are:" << std::endl;
                 std::cout << cameraToBase.toString() << std::endl;
                 saveExtrinsicParameters(cameraToBase.toString());
+                if (calibrationResult.errorDistribution.empty()) {
+                    std::cout << "The connected firmware does not provide the residual "
+                                 "distribution."
+                              << std::endl;
+                } else {
+                    std::cout << "The 3D fitting residual distribution is:" << std::endl;
+                    for (size_t i = 0; i < calibrationResult.errorDistribution.size(); ++i) {
+                        const auto& bin = calibrationResult.errorDistribution[i];
+                        const auto upperBracket =
+                            i + 1 == calibrationResult.errorDistribution.size() ? ']' : ')';
+                        std::cout << std::defaultfloat << std::setprecision(6) << '['
+                                  << bin.lowerBoundMm
+                                  << ", " << bin.upperBoundMm << upperBracket << ": "
+                                  << bin.percentage << '%' << std::endl;
+                    }
+                }
+            }
+            break;
+        }
+        case CommandType::GetCurrentImageFirstCorner:
+        {
+            mmind::eye::PointXYZ corner;
+            mmind::eye::ErrorStatus status =
+                calibration.extractCurrentImageFirstCorner(camera, corner);
+            showError(status);
+            if (status.isOK()) {
+                std::cout << "The first corner is: " << std::fixed << std::setprecision(3)
+                          << corner.x << ", " << corner.y << ", " << corner.z
+                          << std::endl;
             }
             break;
         }

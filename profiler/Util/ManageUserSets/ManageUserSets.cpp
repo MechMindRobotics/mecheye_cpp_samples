@@ -1,4 +1,4 @@
-﻿/*******************************************************************************
+/*******************************************************************************
  *BSD 3-Clause License
  *
  *Copyright (c) 2016-2025, Mech-Mind Robotics Technologies Co., Ltd.
@@ -48,6 +48,10 @@ int main()
 
     mmind::eye::UserSetManager& userSetManager = profiler.userSetManager();
 
+    // Obtain the profiler type to check if the profiler is an AIO profiler.
+    mmind::eye::e_ProfilerType profilerType{};
+    profiler.getProfilerType(profilerType);
+
     // Obtain the names of all user sets.
     std::vector<std::string> userSets;
     showError(userSetManager.getAllUserSetNames(userSets));
@@ -64,16 +68,19 @@ int main()
     showError(curSettings.getName(currentName));
     std::cout << "The current user set: " << currentName << std::endl;
 
-    // Add a user set.
-    const std::string newSetting{"NewSettings"};
-    std::string successMessage = "Add a new user set with the name of \"" + newSetting + "\".";
-    showError(userSetManager.addUserSet(newSetting), successMessage);
+    // Add a user set. AIO profilers do not support adding or deleting user sets.
+    if (profilerType != mmind::eye::AIO_PROFILER) {
+        const std::string newSetting{"NewSettings"};
+        std::string successMessage =
+            "Add a new user set with the name of \"" + newSetting + "\".";
+        showError(userSetManager.addUserSet(newSetting), successMessage);
 
-    // Select a user set by its name.
-    successMessage = "Select the \"" + newSetting + "\" user set.";
-    showError(userSetManager.selectUserSet(newSetting), successMessage);
+        // Select a user set by its name.
+        successMessage = "Select the \"" + newSetting + "\" user set.";
+        showError(userSetManager.selectUserSet(newSetting), successMessage);
+    }
 
-    successMessage = "Save all parameters to the current user set.";
+    std::string successMessage = "Save all parameters to the current user set.";
     showError(curSettings.saveAllParametersToDevice(), successMessage);
 
     profiler.disconnect();
