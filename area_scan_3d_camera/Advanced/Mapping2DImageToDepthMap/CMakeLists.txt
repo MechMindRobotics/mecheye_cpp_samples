@@ -6,7 +6,7 @@ endif()
 
 project(Mapping2DImageToDepthMap)
 
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
 
 set(Files ${PROJECT_SOURCE_DIR}/Mapping2DImageToDepthMap.cpp)
 

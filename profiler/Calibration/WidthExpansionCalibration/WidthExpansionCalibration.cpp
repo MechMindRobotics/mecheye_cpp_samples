@@ -30,6 +30,7 @@ int main()
         std::cout << "\nContinue? (y/Y to confirm, others to re-input): ";
         char choice;
         std::cin >> choice;
+        ignoreInputLine();
         confirmed = (choice == 'y' || choice == 'Y');
     }
 
@@ -69,6 +70,7 @@ int main()
         std::cout << "\nContinue? (y/Y to confirm, others to re-input): ";
         char choice;
         std::cin >> choice;
+        ignoreInputLine();
         confirmed = (choice == 'y' || choice == 'Y');
     }
 
@@ -152,6 +154,7 @@ int main()
     std::string savePath;
     std::cout << "\nInput path to save calibration files: ";
     std::cin >> savePath;
+    ignoreInputLine();
 
     if (!calibInstance.saveCalibFiles(true, savePath)) {
         std::cout << "Error: Failed to save calibration files.\n";
@@ -164,18 +167,23 @@ int main()
     std::cout << "\nProceed with stitching verification? (y/Y to continue): ";
     std::string option;
     std::cin >> option;
+    ignoreInputLine();
 
     if (option == "y" || option == "Y") {
         FusionResult fusionResult;
 
         ImageInfo majorImageInfo;
         majorImageInfo.profilerImage = majorImage;
+        majorImageInfo.roiSize = profilerDeviceInfo.roiSize;
+        majorImageInfo.roiCenter = profilerDeviceInfo.roiCenter;
 
         std::vector<ImageInfo> minorImageInfos;
         for (size_t i = 0; i < minorImages.size(); ++i) {
             ImageInfo info;
             info.groupID = static_cast<int>(i);
             info.profilerImage = minorImages[i];
+            info.roiSize = profilerDeviceInfo.roiSize;
+            info.roiCenter = profilerDeviceInfo.roiCenter;
             minorImageInfos.push_back(info);
         }
 
@@ -191,6 +199,7 @@ int main()
 
         std::cout << "\nSave refined calibration files? (y/Y to save): ";
         std::cin >> option;
+        ignoreInputLine();
 
         if ((option == "y" || option == "Y") && !calibInstance.saveCalibFiles(false, savePath)) {
             std::cout << "Error: Failed to save refined calibration files.\n";

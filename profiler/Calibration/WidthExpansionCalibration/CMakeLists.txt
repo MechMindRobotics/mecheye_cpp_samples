@@ -37,13 +37,33 @@ find_package(OpenCV REQUIRED)
 if(NOT OpenCV_FOUND)
   message(
     FATAL_ERROR
-      "OpenCV not found. Please point OpenCV_DIR to the directory of your OpenCV installation (containing the file OpenCVConfig.cmake)."
+    "OpenCV not found. Please point OpenCV_DIR to the directory of your OpenCV installation (containing the file OpenCVConfig.cmake)."
   )
 endif()
 
-include_directories(${MECHEYEAPI_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS})
-link_directories(${MECHEYEAPI_LIBRARY_DIRS} ${OpenCV_LIBRARY_DIRS})
+if(CMAKE_HOST_WIN32)
+  if(MSVC_VERSION LESS 1910)
+    message(FATAL_ERROR "Please use Visual Studio 2017 or higher.")
+  elseif(MSVC_VERSION LESS 1920)
+    find_package(PCL 1.8.1...1.9.1 REQUIRED)
+  elseif(MSVC_VERSION LESS 1930)
+    find_package(PCL 1.8.1...1.12.1 REQUIRED)
+  else()
+    find_package(PCL 1.8.1 REQUIRED)
+  endif()
+elseif(CMAKE_HOST_UNIX)
+  find_package(PCL REQUIRED)
+endif()
+if(NOT PCL_FOUND)
+  message(
+    FATAL_ERROR
+    "Point Cloud Library (PCL) not found. Please point PCL_DIR to the directory of your PCL installation (containing the file PCLConfig.cmake)."
+  )
+endif()
+
+include_directories(${MECHEYEAPI_INCLUDE_DIRS} ${OpenCV_INCLUDE_DIRS} ${PCL_INCLUDE_DIRS})
+link_directories(${MECHEYEAPI_LIBRARY_DIRS} ${OpenCV_LIBRARY_DIRS} ${PCL_LIBRARY_DIRS})
 
 add_executable(${PROJECT_NAME} ${Files})
 
-target_link_libraries(${PROJECT_NAME} ${MECHEYEAPI_LIBRARIES} ${OpenCV_LIBS})
+target_link_libraries(${PROJECT_NAME} ${MECHEYEAPI_LIBRARIES} ${OpenCV_LIBS} ${PCL_LIBRARIES})

@@ -1,4 +1,4 @@
-﻿if(CMAKE_HOST_WIN32 AND USE_PCL)
+if(CMAKE_HOST_WIN32 AND USE_PCL)
   cmake_minimum_required(VERSION 3.19)
 else()
   cmake_minimum_required(VERSION 3.5)
@@ -39,12 +39,17 @@ set(SAMPLES
     Advanced/MultipleCamerasCaptureSimultaneously
     Advanced/CapturePeriodically
     Advanced/Mapping2DImageToDepthMap
+    Advanced/AlignDepthMapWithColorImage
+    Advanced/AutoTuning
+    Advanced/InteractiveAutoTuning
     Advanced/RegisterCameraEvent
     Advanced/SetParametersOfLaserCameras
     Advanced/SetParametersOfUHPCameras
     Advanced/TransformPointCloud
     Advanced/WarmUp
+    Advanced/PartitionRoi
     Util/GetCameraIntrinsics
+    Util/ConfigureApiLogging
     Util/PrintCameraInfo
     Util/SetPointCloudProcessingParameters
     Util/SetScanningParameters
@@ -66,6 +71,7 @@ set(OpenCV_DEPENDING
     Capture2DImage
   CaptureDepthSource2DImage
     CaptureDepthMap
+    AlignDepthMapWithColorImage
     RenderDepthMap
     CaptureStereo2DImages
     MultipleCamerasCaptureSequentially

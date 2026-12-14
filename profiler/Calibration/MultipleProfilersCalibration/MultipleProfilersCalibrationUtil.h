@@ -1,5 +1,8 @@
 #pragma once
 #include <iostream>
+#include <limits>
+#include <mutex>
+#include <sstream>
 #include "profiler/calibration/ProfilerCalibrationInterfaces.h"
 namespace profiler_calibration_util {
 
@@ -14,6 +17,11 @@ enum class CommandType {
 // Enumeration for target transformation axis
 enum class TargetTransformAxis { X, Y, Unknown };
 
+inline void ignoreInputLine()
+{
+    std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
+}
+
 // Get keyboard input as a string
 std::string getInputCommand();
 
@@ -24,9 +32,6 @@ bool getInputBool();
 template <typename T>
 T getInputNumber()
 {
-    if (std::cin.rdbuf()->in_avail() != 0) {
-        std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
-    }
     T input;
     std::string inputStr;
     while (true) {
@@ -64,12 +69,22 @@ std::vector<mmind::eye::Profiler> findAndConnectMultiProfilerForCalibration();
 bool acquireProfileData(mmind::eye::Profiler& profiler, mmind::eye::ProfileBatch& totalBatch,
                         int captureLineCount, int dataWidth, bool isSoftwareTrigger);
 
+// Define the callback function for retrieving the profile data (used by AIO profiler)
+void callbackFunc(const mmind::eye::ProfileBatch& batch, void* pUser);
+
+// Acquire profile data using callback (for AIO profiler)
+bool acquireProfileDataUsingCallback(mmind::eye::Profiler& profiler,
+                                     mmind::eye::ProfileBatch& profileBatch,
+                                     int captureLineCount, bool isSoftwareTrigger);
+
 //  Get device information and interact with user to input downsampling and camera movement
 //  direction parameters
 mmind::eye::DeviceInfo getDeviceInfo(mmind::eye::Profiler& profiler);
 
 // Asynchronously capture images (thread-safe)
 mmind::eye::ProfilerImage captureAsync(mmind::eye::Profiler& profiler);
+
+bool isProfilerImageValid(const mmind::eye::ProfilerImage& image);
 
 // Convert a 3x4 matrix to a 4x4 homogeneous matrix
 cv::Matx44f convert34To44(const cv::Matx34f& mat34);

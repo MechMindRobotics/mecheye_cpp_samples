@@ -38,11 +38,18 @@ structure.
 #include <pcl/point_types.h>
 #include <pcl/PCLPointCloud2.h>
 #include <pcl/io/ply_io.h>
+#ifdef MECH_EYE_ENABLE_PCL_VISUALIZATION
 #include <pcl/visualization/pcl_visualizer.h>
-#include <vtkOutputWindow.h>
-#include <thread>
-#include <string>
+#endif
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
+#include <cmath>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <type_traits>
 #include "area_scan_3d_camera/api_util.h"
 #include "area_scan_3d_camera/Camera.h"
 
@@ -126,9 +133,25 @@ void convertToPCL(const mmind::eye::TexturedPointCloud& texturedCloud,
     return;
 }
 
+void printPointCloudSummary(const pcl::PointCloud<pcl::PointXYZ>& pointCloud)
+{
+    if (pointCloud.empty())
+        return;
+
+    std::cout << "Converted untextured point cloud size: " << pointCloud.size() << std::endl;
+}
+
+void printPointCloudSummary(const pcl::PointCloud<pcl::PointXYZRGB>& colorPointCloud)
+{
+    if (colorPointCloud.empty())
+        return;
+
+    std::cout << "Converted textured point cloud size: " << colorPointCloud.size() << std::endl;
+}
+
+#ifdef MECH_EYE_ENABLE_PCL_VISUALIZATION
 void showPointCloud(const pcl::PointCloud<pcl::PointXYZ>& pointCloud)
 {
-    vtkOutputWindow::SetGlobalWarningDisplay(0);
     if (pointCloud.empty())
         return;
 
@@ -150,7 +173,6 @@ void showPointCloud(const pcl::PointCloud<pcl::PointXYZ>& pointCloud)
 
 void showPointCloud(const pcl::PointCloud<pcl::PointXYZRGB>& colorPointCloud)
 {
-    vtkOutputWindow::SetGlobalWarningDisplay(0);
     if (colorPointCloud.empty())
         return;
 
@@ -168,6 +190,13 @@ void showPointCloud(const pcl::PointCloud<pcl::PointXYZRGB>& colorPointCloud)
         cloudViewer.spinOnce(20);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+}
+#endif
+
+void printPointCloudViewHint(const std::string& filePath)
+{
+    std::cout << "Open " << filePath << " with Mech-Eye Viewer or another PLY viewer to view it."
+              << std::endl;
 }
 
 } // namespace
@@ -192,13 +221,17 @@ int main()
     pcl::PointCloud<pcl::PointXYZ> pointCloudPCL(pointCloud.width(), pointCloud.height());
     convertToPCL(pointCloud, pointCloudPCL);
 
+    printPointCloudSummary(pointCloudPCL);
+#ifdef MECH_EYE_ENABLE_PCL_VISUALIZATION
     showPointCloud(pointCloudPCL);
+#endif
 
     pcl::PLYWriter writer;
     writer.write(pointCloudFile, pointCloudPCL, true);
     std::cout << "The point cloud has: " << pointCloudPCL.width * pointCloudPCL.height
               << " data points." << std::endl;
     std::cout << "Save the untextured point cloud to file: " << pointCloudFile << std::endl;
+    printPointCloudViewHint(pointCloudFile);
 
     const mmind::eye::TexturedPointCloud texturedPointCloud = frame2DAnd3D.getTexturedPointCloud();
 
@@ -207,12 +240,16 @@ int main()
                                                             texturedPointCloud.height());
     convertToPCL(texturedPointCloud, texturedPointCloudPCL);
 
+    printPointCloudSummary(texturedPointCloudPCL);
+#ifdef MECH_EYE_ENABLE_PCL_VISUALIZATION
     showPointCloud(texturedPointCloudPCL);
+#endif
     writer.write(texturedPointCloudFile, texturedPointCloudPCL, true);
     std::cout << "The point cloud has: "
               << texturedPointCloudPCL.width * texturedPointCloudPCL.height << " data points."
               << std::endl;
     std::cout << "Save the textured point cloud to file: " << texturedPointCloudFile << std::endl;
+    printPointCloudViewHint(texturedPointCloudFile);
 
     camera.disconnect();
     std::cout << "Disconnected from the camera successfully." << std::endl;

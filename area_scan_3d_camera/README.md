@@ -37,6 +37,12 @@ The sample marked with `(HALCON)` requires [HALCON](https://www.mvtec.com/downlo
   * [SaveVirtualDevice](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Basic/SaveVirtualDevice) `(OpenCV)`  
     Save the data acquired by the camera as a virtual device file.
 * **Advanced**
+  * [PartitionRoi](Advanced/PartitionRoi/README.md)
+    Query Partition Projection support, configure a rectangular or polygonal ROI, and capture 3D using a single partition switch.
+  * [AutoTuning](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Advanced/AutoTuning)
+    Run the complete auto-tuning workflow with a selected ROI, exposure effect, and point-cloud post-processing effect, and then capture a 3D frame with the applied result. Turn off Partition Projection (`Scan3DPartitionProjection`) first; auto tuning is unavailable while it is active.
+  * [InteractiveAutoTuning](Advanced/InteractiveAutoTuning/README.md)
+    Preview the reference image, exposure candidates, and editable post-processing results before applying a three-step auto-tuning session.
   * [CaptureDepthSource2DImage](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Advanced/CaptureDepthSource2DImage) `(OpenCV)`
     Obtain and save the 2D image from the depth source camera.
   * [ConvertDepthMapToPointCloud](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Advanced/ConvertDepthMapToPointCloud)  
@@ -51,6 +57,8 @@ The sample marked with `(HALCON)` requires [HALCON](https://www.mvtec.com/downlo
     Warm up the device.
   * [Mapping2DImageToDepthMap](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Advanced/Mapping2DImageToDepthMap)  
     Generate untextured and textured point clouds from a masked 2D image and a depth map.
+  * [AlignDepthMapWithColorImage](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Advanced/AlignDepthMapWithColorImage) `(OpenCV)`
+    Register a depth map to the texture image plane, save the registered float depth map, and generate a texture-organized point cloud.
   * [RenderDepthMap](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Advanced/RenderDepthMap) `(OpenCV)`  
     Obtain and save the depth map rendered with the jet color scheme.
   * [TransformPointCloud](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Advanced/TransformPointCloud)  
@@ -65,6 +73,8 @@ The sample marked with `(HALCON)` requires [HALCON](https://www.mvtec.com/downlo
     Obtain and save the 2D images from both 2D cameras.
     > Note: This sample is only applicable to the following models: Deep, Laser L Enhanced, PRO XS, PRO XS-GL, LSR L, LSR L-GL, LSR S, LSR S-GL, DEEP, and DEEP-GL.
 * **Util**
+  * [ConfigureApiLogging](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Util/ConfigureApiLogging)
+    Set the API runtime data root, export the generated API logs, and query the log persistence status.
   * [GetCameraIntrinsics](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Util/GetCameraIntrinsics)  
     Obtain and print the camera intrinsic parameters.
   * [PrintCameraInfo](https://github.com/MechMindRobotics/mecheye_cpp_samples/tree/master/area_scan_3d_camera/Util/PrintCameraInfo)  

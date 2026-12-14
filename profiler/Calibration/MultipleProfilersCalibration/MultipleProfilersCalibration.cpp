@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <thread>
 #include <future>
 #include <chrono>
@@ -26,7 +27,7 @@ void stitchAndFuseImages(Calibration& calibInstance, const ProfilerImage& majorI
                          bool& ifExit)
 {
     // Variables to store stitching status and results
-    MultiStitchResultZParallel stitchResults;
+    StitchResult stitchResults;
 
     // Perform image stitching for Z-parallel calibration
     auto stitchStatus = calibInstance.stitchImagesForZParallel(majorImage, minorImages,
@@ -61,6 +62,7 @@ void stitchAndFuseImages(Calibration& calibInstance, const ProfilerImage& majorI
                   << std::endl;
         std::string key;
         std::cin >> key;
+        Util::ignoreInputLine();
         if (key == "y" && !calibInstance.saveCalibFiles(false, filePath)) {
             std::cout << "Error: Failed to save calibration files! Please ensure the target folder "
                          "exists at "
@@ -94,6 +96,17 @@ void stitchAndFuseImages(Calibration& calibInstance, const ProfilerImage& majorI
               << std::endl;
     std::cout << "Save process finished." << std::endl;
 
+    const auto targetPoses = calibInstance.getTargetPoses();
+    if (std::any_of(targetPoses.cbegin(), targetPoses.cend(), [](const TargetPose& targetPose) {
+            return targetPose.mode != ProfilerCalibrationMode::Wide;
+        })) {
+        std::cout << "Image fusion is skipped because at least one profiler group is not in Wide "
+                     "mode."
+                  << std::endl;
+        ifExit = false;
+        return;
+    }
+
     // Prompt the user to continue with image fusion or end the calibration
     std::cout << "\nImage fusion can only be performed effectively if the profilers' z-axis are "
                  "parallel and they are not in a bi-directional (opposing) setup. "
@@ -102,6 +115,7 @@ void stitchAndFuseImages(Calibration& calibInstance, const ProfilerImage& majorI
               << std::endl;
     std::string key;
     std::cin >> key;
+    Util::ignoreInputLine();
 
     // Check if the user wants to proceed with image fusion
     if (key != "y") {
@@ -123,10 +137,7 @@ void stitchAndFuseImages(Calibration& calibInstance, const ProfilerImage& majorI
      * positions, then all images can be fused.
      */
     //// Fuse images of profiler 2 and 3
-    // auto fusionStatus = calibInstance.imageFusionForZParallel(
-    //     stitchResults.minorStitchResults[1].stitchResultImage,
-    //     { stitchResults.minorStitchResults[2] }, stitchResults.minorStitchResults[1].bias,
-    //     fusionResult);
+    // auto fusionStatus = calibInstance.imageFusionForZParallel(stitchResults, fusionResult);
 
     // Check if fusion was successful
     if (!fusionStatus.isOK()) {
@@ -167,6 +178,7 @@ int main()
             std::cout << "Do you want to exit? Enter 'y' to quit or any other key to continue : ";
             char choice;
             std::cin >> choice;
+            Util::ignoreInputLine();
             if (choice == 'y' || choice == 'Y') {
                 ifExit = true;
             }
@@ -202,6 +214,7 @@ void handleCalibration(bool& ifExit)
         std::cout << "\nContinue with the process? (y to continue, any other key to reinput): ";
         char choice;
         std::cin >> choice;
+        Util::ignoreInputLine();
         continueProcess = (choice == 'y' || choice == 'Y');
     }
 
@@ -253,6 +266,7 @@ void handleCalibration(bool& ifExit)
             std::cout << "\nContinue with the process? (y to continue, any other key to reinput): ";
             char choice;
             std::cin >> choice;
+            Util::ignoreInputLine();
             continuePoseProcess = (choice == 'y' || choice == 'Y');
         }
 
@@ -321,6 +335,7 @@ void handleCalibration(bool& ifExit)
     std::cout << "Enter the path to save the calibration files (please use English characters for "
                  "the path): ";
     std::cin >> filePath;
+    Util::ignoreInputLine();
 
     if (!calibInstance.saveCalibFiles(true, filePath)) {
         std::cout
@@ -338,6 +353,7 @@ void handleCalibration(bool& ifExit)
 
     std::string key;
     std::cin >> key;
+    Util::ignoreInputLine();
     if (key == "y")
         stitchAndFuseImages(calibInstance, majorImage, minorImages, calibResults, filePath, ifExit);
     ifExit = false;
@@ -363,6 +379,7 @@ void handleStitchSingleMajorDevice(bool& ifExit)
     std::string filePath;
     std::cout << "Enter the calibration file path (please use English characters for the path): ";
     std::cin >> filePath;
+    Util::ignoreInputLine();
 
     // Load calibration properties from the specified file path
     auto loadErrorStatus = calibInstance.loadCalibProperties(filePath);
@@ -474,5 +491,6 @@ void handleStitchMultiMajorDevice(bool& ifExit)
     std::cout << "Enter the path you want to save the stitch result (please use English characters "
                  "for the path): ";
     std::cin >> filePath;
+    Util::ignoreInputLine();
     stitchAndFuseImages(calibInstance, majorImage, minorImages, calibResults, filePath, ifExit);
 }

@@ -22,10 +22,7 @@ The following software are required to build this sample. Please download and in
 #### Instructions
 
 1. Make sure that the sample is stored in a location with read and write permissions.
-2. Add the following directories to the **Path** environment variable:
-
-   - `xxx/opencv/build/x64/vc14/bin`
-   - `xxx/opencv/build/x64/vc14/lib`
+2. Add `xxx/opencv/build/x64/vc14/bin` and `xxx/opencv/build/x64/vc14/lib` to the **Path** environment variable.
 
 3. Run Cmake and set the source and build paths:
 
@@ -98,7 +95,7 @@ Ubuntu 18 or above is required.
 1. Navigate to the directory of the sample.
 
    ```bash
-   cd xxx/profiler/Calibration/WidthExpansionCalibration/
+   cd xxx/profiler/Calibration/SingleProfilerWidthExpansionCalibration/
    ```
 
 2. Configure and build the sample.

@@ -50,24 +50,26 @@ cv::Mat renderDepthData(const cv::Mat& depth)
     double minDepthValue, maxDepthValue;
     cv::minMaxLoc(depth, &minDepthValue, &maxDepthValue, nullptr, nullptr, mask);
 
+    // Replace NaN with 0 before convertTo to avoid undefined behavior across platforms
+    cv::Mat depthFiltered;
+    depth.copyTo(depthFiltered);
+    depthFiltered.setTo(0, ~mask);
+
     cv::Mat depth8U;
     isApprox0(maxDepthValue - minDepthValue)
-        ? depth.convertTo(depth8U, CV_8UC1)
-        : depth.convertTo(depth8U, CV_8UC1, (255.0 / (minDepthValue - maxDepthValue)),
-                          (((maxDepthValue * 255.0) / (maxDepthValue - minDepthValue)) + 1));
+        ? depthFiltered.convertTo(depth8U, CV_8UC1)
+        : depthFiltered.convertTo(depth8U, CV_8UC1, (255.0 / (minDepthValue - maxDepthValue)),
+                                  (((maxDepthValue * 255.0) / (maxDepthValue - minDepthValue)) + 1));
 
     if (depth8U.empty())
         return cv::Mat();
 
+    // Use original NaN mask to black out invalid pixels (not depth8U==0, which is unreliable)
+    depth8U.setTo(0, ~mask);
+
     cv::Mat coloredDepth;
     cv::applyColorMap(depth8U, coloredDepth, cv::COLORMAP_JET);
-    coloredDepth.forEach<cv::Vec3b>([&](auto& val, const int* pos) {
-        if (!depth8U.ptr<uchar>(pos[0])[pos[1]]) {
-            val[0] = 0;
-            val[1] = 0;
-            val[2] = 0;
-        }
-    });
+    coloredDepth.setTo(cv::Scalar(0, 0, 0), ~mask);
     return coloredDepth;
 }
 

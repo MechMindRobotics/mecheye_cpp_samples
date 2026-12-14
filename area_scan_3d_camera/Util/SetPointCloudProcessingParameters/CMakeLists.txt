@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.5)
 
 project(SetPointCloudProcessingParameters)
 
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
 
 set(Files ${PROJECT_SOURCE_DIR}/SetPointCloudProcessingParameters.cpp)
 
