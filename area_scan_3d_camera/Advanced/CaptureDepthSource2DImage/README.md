@@ -1,8 +1,8 @@
-# ProfileAlignment Sample
+# CaptureDepthSource2DImage Sample
 
-With this sample, you can correct the X-axis and Z-axis vibrations (aligning the profiles) in the profiles and obtain the corrected profile data.
+With this sample, you can obtain and save the 2D image from the depth source camera.
 
->Note: The profile alignment function can only be applied after all profiles have been retrieved. Therefore, the profile data must be retrieved with a callback function instead of polling.
+> Note: This sample is only applicable to camera models with an external 2D camera, such as ULTRA M and NANO ULTRA models that provide a dedicated depth source 2D image.
 
 If you have any questions or have anything to share, feel free to post on the [Mech-Mind Online Community](https://community.mech-mind.com/). The community also contains a [specific category for development with Mech-Eye SDK](https://community.mech-mind.com/c/mech-eye-sdk-development/19).
 
@@ -31,17 +31,17 @@ The following software are required to build this sample. Please download and in
 
 3. Run Cmake and set the source and build paths:
 
-   | Field                       | Path                       |
-   | :----                       | :----                      |
-   | Where is the source code    | xxx/ProfileAlignment       |
-   | Where to build the binaries | xxx/ProfileAlignment/build |
+   | Field                       | Path                                 |
+   | :----                       | :----                                |
+   | Where is the source code    | xxx/CaptureDepthSource2DImage        |
+   | Where to build the binaries | xxx/CaptureDepthSource2DImage/build  |
 
 4. Click the **Configure** button. In the pop-up window, set the generator and platform according to the actual situation, and then click the **Finish** button.
 5. When the log displays **Configuring done**, click the **Generate** button. When the log displays **Generating done**, click the **Open Project** button.
 6. In Visual Studio toolbar, change the solution configuration from **Debug** to **Release**.
 7. In the **Solution Explorer** panel, right-click the sample, and select **Set as Startup Project**.
 8. Click the **Local Windows Debugger** button in the toolbar to run the sample.
-9. Enter the index of the laser profiler to which you want to connect, and press the Enter key. The obtained files are saved to the `build` folder.
+9. Enter the index of the camera to which you want to connect, and press the Enter key. The obtained file is saved to the `build` folder.
 
 ### Ubuntu
 
@@ -82,7 +82,7 @@ Ubuntu 18 or above is required.
     ```
 
 * Install third-party libraries: OpenCV is required.
-  
+
   * Install OpenCV (latest version):
 
     ```bash
@@ -100,7 +100,7 @@ Ubuntu 18 or above is required.
 1. Navigate to the directory of the sample.
 
    ```bash
-   cd xxx/profiler/ProfileAlignment/
+   cd xxx/area_scan_3d_camera/Advanced/CaptureDepthSource2DImage/
    ```
 
 2. Configure and build the sample.
@@ -114,7 +114,7 @@ Ubuntu 18 or above is required.
 3. Run the sample.
 
    ```bash
-   sudo ./ProfileAlignment
+   sudo ./CaptureDepthSource2DImage
    ```
 
-4. Enter the index of the laser profiler to which you want to connect, and press the Enter key. The obtained files are saved to `/ProfileAlignment/build`.
+4. Enter the index of the camera to which you want to connect, and press the Enter key. The obtained file is saved to `/CaptureDepthSource2DImage/build`.

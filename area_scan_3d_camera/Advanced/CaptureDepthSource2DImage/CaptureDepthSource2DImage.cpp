@@ -31,29 +31,53 @@
  ******************************************************************************/
 
 /*
-With this sample, you can obtain and print the laser profiler's information, such as model, serial
-number, firmware version, and temperatures.
+With this sample, you can obtain and save the 2D image from the depth source camera.
 */
 
-#include "profiler/Profiler.h"
-#include "profiler/api_util.h"
-#include "profiler/ProfilerInfo.h"
+#include <opencv2/opencv.hpp>
+#include "area_scan_3d_camera/Camera.h"
+#include "area_scan_3d_camera/api_util.h"
 
 int main()
 {
-    mmind::eye::Profiler profiler;
-    if (!findAndConnect(profiler))
+    mmind::eye::Camera camera;
+    if (!findAndConnect(camera))
         return -1;
 
-    mmind::eye::ProfilerInfo profilerInfo;
-    showError(profiler.getProfilerInfo(profilerInfo));
-    printProfilerInfo(profilerInfo);
+    mmind::eye::Frame2D frame2D;
+    auto errorStatus = camera.captureDepthSource2D(frame2D);
+    if (!errorStatus.isOK()) {
+        showError(errorStatus);
+        return -1;
+    }
 
-    mmind::eye::ProfilerStatus profilerStatus;
-    showError(profiler.getProfilerStatus(profilerStatus));
-    printProfilerStatus(profilerStatus);
+    cv::Mat image2D;
+    const std::string imageFile = "DepthSource2DImage.png";
 
-    profiler.disconnect();
-    std::cout << "Disconnected from the profiler successfully." << std::endl;
+    switch (frame2D.colorType()) {
+    case mmind::eye::ColorTypeOf2DCamera::Monochrome:
+    {
+        mmind::eye::GrayScale2DImage grayImage = frame2D.getGrayScaleImage();
+        image2D = cv::Mat(grayImage.height(), grayImage.width(), CV_8UC1, grayImage.data());
+        break;
+    }
+    case mmind::eye::ColorTypeOf2DCamera::Color:
+    {
+        mmind::eye::Color2DImage colorImage = frame2D.getColorImage();
+        image2D = cv::Mat(colorImage.height(), colorImage.width(), CV_8UC3, colorImage.data());
+        break;
+    }
+    default:
+        std::cerr << "The depth source 2D image has an unsupported pixel type." << std::endl;
+        camera.disconnect();
+        return -1;
+    }
+
+    cv::imwrite(imageFile, image2D);
+    std::cout << "Capture and save the 2D image from the depth source camera: " << imageFile
+              << std::endl;
+
+    camera.disconnect();
+    std::cout << "Disconnected from the camera successfully." << std::endl;
     return 0;
 }
